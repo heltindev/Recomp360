@@ -59,8 +59,11 @@ os `.o` já compilados são reaproveitados (retomada).
    Xenia sozinho; no PS2, os `.cpp` reescritos em tempo real e os passos do
    `cmake --build` do runtime de PC.
 
-No PS2 ainda **não** sai `.xex`: falta o runtime de PS2 portado para o Xbox 360
-(xsdk/PowerPC), então o botão compila e testa o runtime no PC, sem gerar XEX falso.
+No PS2 já sai um **XEX de diagnóstico** do Downhill
+(`4. XEX_GAMES/downhill_diagnostico.xex`, 38.174.720 bytes): ele roda no Xenia e
+executa código recompilado, mas fica com **tela preta e não inicia o jogo** — sem
+imagem, sem som e sem controle. Não é jogável; é prova de execução e ferramenta
+de depuração (o log mostra até onde o boot chegou).
 Se faltar a imagem do jogo, o programa avisa o caminho esperado em `1. PS2_GAMES/`.
 
 Também funciona por linha de comando (`--no-color` opcional):
@@ -94,7 +97,8 @@ Ctrl+C reaproveitando etapas e objetos já compilados):
    Xenon/PowerPC, headers e fontes prontos para o xsdk; no PS2 inclui
    `README_XBOX360.txt` explicando o que falta portar do ps2xRuntime).
 3. **Compilando -> XEX** — PS1 gera o `.xex` em `4. XEX_GAMES/` e abre no Xenia;
-   PS2 ainda valida no PC (sem XEX falso: falta o runtime PS2 para Xbox 360).
+   PS2 valida no PC e, no Downhill, gera e abre o XEX de diagnóstico
+   (`downhill_diagnostico.xex`, tela preta, sem imagem/som/controle).
 
 Abrir o `Recomp360.cmd` sem argumentos pede elevação (modo administrador/
 desenvolvedor); comandos com argumentos rodam direto, sem UAC. Imagens
@@ -183,6 +187,7 @@ Xenia Canary (teste)                  ← falta GPU/CD/SPU/controle do PS1 p/ jo
 | Análise ELF (PS2Recomp) no Downhill Domination | ✅ 127 stubs SCE, 243 sem handler, 1 jump table |
 | Recompilação Downhill Domination | ✅ 5.248/5.373 funções (97,7%) → 90 MB de C++, 0 falhas |
 | Runtime PC (`ps2EntryRunner`) | ✅ gerado para o Downhill Domination (Demo) em 29/12/2026 (`2. REVERSE_ENGINEERING/Downhill Domination (USA) (Demo)/bin/ps2EntryRunner`, 48.981.872 bytes); menu mostra "runtime PC pronto" |
+| XEX de diagnóstico PS2 (Downhill) | ⚠️ `4. XEX_GAMES/downhill_diagnostico.xex` (38.174.720 bytes, 29/12/2026): roda no Xenia, acha o entry `0x0010A008` e executa código recompilado, mas fica com **tela preta e não inicia o jogo** (sem imagem/som/controle; Back sai). Primeira versão travava em laço no começo (`pc=0x0010A12C`, limpeza de BSS) após acesso a `FFFFFFF0`; causa provada: `_mm_extract_epi32(v,0)` no big-endian devolve a metade alta do registrador de 128 bits — corrigido na reescrita (índice `i^1`, acessos 16/32/64 com byteswap e 128 bits por metades de 64 little-endian). Agora o boot passa do BSS, faz `SetupThread`/`SetupHeap` e trava em laço chamando a syscall `0x83` (FindAddress) em `pc=0x0025C958`, interrompido pelo orçamento do runtime de diagnóstico. Geração automática pelo menu (um botão) ou `0. PROGRAMA/Compilar_X360.cmd`: SIMDe traduz o SIMD x86, a reescrita ajusta os bytes e o xsdk compila os 169 lotes para PowerPC sem erro (~4 min 30 s); objetos em `/root/x360probe/obj` no WSL. Log: `%TEMP%\nuvio-decoder-smoke\cache\downhill_diagnostico.log` |
 | Teste do jogo no PC (WSLg) | 🔜 primeira execução (opção [6] Rodar no PC); o jogo ainda não foi executado |
 | Runtime PS2 no Xbox 360 (xsdk) | 🔜 |
 | Pong PS1 recompilado | ✅ 804 funções, 117.081/117.081 instruções (com a entrada extra `0x800d66b4`); polling identificado: lê GPUSTAT `0x1F801814` e Timer0 `0x1F801110` milhões de vezes recebendo 0. Corrigidos espelhamento da RAM (pilha em `0x807fffxx` se perdia), GPUSTAT com bits de pronto e timers contando; reteste do boot pendente (imagem do Pong ausente de `1. PS2_GAMES/` em 29/12/2026) |

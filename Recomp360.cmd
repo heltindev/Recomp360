@@ -1377,12 +1377,43 @@ def _action_play_inner(game: dict):
                 show_progress("Compilando -> XEX", 100, "falhou ao compilar runtime")
                 print_block(output, "    ", max_lines=14)
                 pause(); return
-        show_progress("Compilando -> XEX", 90, "testando runtime no PC (20 s)...")
+        show_progress("Compilando -> XEX", 88, "testando runtime no PC (20 s)...")
         rc, output = ps2recomp.run_runner(game["slug"], game["elf"], game["out"], seconds=20)
-        show_progress("Compilando -> XEX", 100, "testado no PC (4. XEX_GAMES aguarda runtime PS2 xsdk)")
         print_block(output, "    ", max_lines=18)
         print(f"    Código X360: {x360_game_dir}")
         print(f"    Log PC:      {game['out'] / 'runtime.log'}")
+        # XEX de diagnostico PS2 (runtime minimo, sem imagem/som/controle):
+        # o PC reescreve (SIMDe + byteswap) e compila com xsdk, sem IA.
+        if "downhill" in game["slug"]:
+            show_progress("Compilando -> XEX", 90, "compilando objetos PowerPC (xsdk)...")
+            def _on_x360_line(line):
+                m = re.match(r"\[(\d+)/(\d+)\]\s*(.*)", line.strip())
+                if m:
+                    done, tot = int(m.group(1)), int(m.group(2))
+                    show_progress("Compilando -> XEX", 90 + int(7 * done / max(1, tot)),
+                                  f"PowerPC [{done}/{tot}] {m.group(3)}")
+            prog = ps2recomp.to_wsl(PROG_DIR)
+            script = (f"python3 {ps2recomp.shq(prog + '/x360_build.py')} && "
+                      f"python3 {ps2recomp.shq(prog + '/x360_xex.py')}")
+            rc2, out2 = ps2recomp._bash(script, timeout=1800, on_line=_on_x360_line)
+            diag_xex = XEX_DIR / "downhill_diagnostico.xex"
+            if rc2 != 0 or not diag_xex.exists():
+                show_progress("Compilando -> XEX", 100, "falhou ao gerar XEX de diagnostico")
+                print_block(out2, "    ", max_lines=14)
+            else:
+                show_progress("Compilando -> XEX", 98, f"abrindo {diag_xex.name} no Xenia...")
+                print(paint(f"  ✔ XEX de diagnostico em 4. XEX_GAMES: {diag_xex}", Col.GREEN))
+                print("    Sem imagem/som/controle ainda; o log mostra ate onde executou. Back sai.")
+                try:
+                    log_path = open_in_xenia(diag_xex)
+                    show_progress("Compilando -> XEX", 100, "Xenia aberto com XEX de diagnostico")
+                    print(f"    Log: {log_path}")
+                except (OSError, RuntimeError) as exc:
+                    show_progress("Compilando -> XEX", 100, "XEX gerado (erro ao abrir Xenia)")
+                    print(paint(f"  ✘ {exc}", Col.RED))
+        else:
+            show_progress("Compilando -> XEX", 100,
+                          "testado no PC (XEX diagnostico PS2: so Downhill por enquanto)")
     pause()
 
 

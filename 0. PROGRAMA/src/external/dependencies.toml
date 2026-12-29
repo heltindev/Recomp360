@@ -40,7 +40,17 @@ role = "Toolchain PowerPC Xenon: compila C/C++ -> XEX"
 status = "integrado"
 location = "WSL: /root/xsdk (hello.xex em output/samples/hello.xex)"
 usage = "output/samples/hello.xex validado no Xenia Canary (tools do menu: Testar XEX no Xenia)"
-note = "Caminho Xbox 360 do Recomp360. O jogo ainda nao tem XEX: falta o runtime/ABI Xenon."
+note = "Caminho Xbox 360 do Recomp360. XEX de diagnostico PS2 gerado em 29/12/2026 (downhill_diagnostico.xex); falta imagem/som/controle."
+
+[[tool]]
+name = "SIMDe"
+repo = "https://github.com/simd-everywhere/simde"
+license = "MIT"
+role = "Traduz intrinsics SIMD x86 (SSE) do C++ gerado para AltiVec/PowerPC do Xbox 360"
+status = "integrado"
+location = "WSL: /root/x360probe/simde (clone raso; headers)"
+usage = "0. PROGRAMA/x360_build.py (shim immintrin.h + reescrita de bytes/128 bits)"
+note = "Sem SIMDe eram 236 erros de SIMD x86 num arquivo; com ela os 169 lotes do Downhill compilam para PowerPC."
 
 [[tool]]
 name = "Xenia Canary"
