@@ -1,0 +1,9 @@
+# Perfil do jogo (gerado pelo Recomp360; pode editar)
+
+name = "Pong: The Next Level (USA)"
+slug = "pong_the_next_level"
+platform = "ps1"
+kind = "ps1-exe"
+executable = "SLUS_808.89"
+image = "image/Pong - The Next Level (USA).iso"
+note = "PS-X EXE (PlayStation 1, R3000A) - fora do escopo do Recomp360 (PS2/R5900)."

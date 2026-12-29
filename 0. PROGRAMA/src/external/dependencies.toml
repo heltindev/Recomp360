@@ -1,0 +1,194 @@
+# Registro das ferramentas avaliadas/usadas pelo Recomp360.
+# Ver docs/FERRAMENTAS.md para a auditoria (licenca, estado, papel).
+# status: integrado | instalado | referencia | avaliado | plano
+
+[[tool]]
+name = "PS2Recomp"
+repo = "https://github.com/ran-j/PS2Recomp"
+license = "GPL-3.0"
+role = "Nucleo de recompilacao MIPS R5900 -> C++ + runtime PC (EE/mem/GS basico/VU basico)"
+status = "integrado"
+location = "WSL: /root/PS2Recomp (commit d21b8ac)"
+usage = "src/integrations/ps2recomp/ps2recomp.py (analisar, recompilar, compilar runtime, rodar no PC)"
+note = "GPL-3.0: manter como dependencia separada; se distribuirmos binarios derivados, cumprir obrigacoes da licenca."
+
+[[tool]]
+name = "Ghidra 12.2 + ghidra-emotionengine-reloaded"
+repo = "https://github.com/ghidra-emotionengine-reloaded/ghidra-emotionengine-reloaded"
+license = "Apache-2.0 (Ghidra); extensao: ver LICENSE no pacote"
+role = "Engenharia reversa R5900 (desmontagem MMI/VU0 macro) e exportacao de funcoes"
+status = "integrado"
+location = "tools\\ghidra_12.2_PUBLIC + JDK 25 + projeto DownhillDomination"
+usage = "src/integrations/ghidra/ghidra_export.py (analyzeHeadless + DumpInfo.java)"
+note = "Projeto Downhill Domination analisado: 5.098 funcoes. Exportacao CSV usada como ghidra_output do PS2Recomp."
+
+[[tool]]
+name = "PCSX2"
+repo = "https://github.com/PCSX2/pcsx2"
+license = "GPL-3.0"
+role = "Referencia de comportamento do hardware (EE/GS/VU/SPU2) e comparacao visual"
+status = "instalado"
+location = "tools\\pcsx2\\pcsx2-qt.exe (v2.8.2)"
+usage = "referencia manual; nao incorporado ao runtime"
+note = "Usar para comparar o jogo original com a saida recompilada. Nao e dependencia de build."
+
+[[tool]]
+name = "xsdk (powerpc-xsdk-elf)"
+repo = "https://github.com/xenosworks/xsdk"
+license = "MIT"
+role = "Toolchain PowerPC Xenon: compila C/C++ -> XEX"
+status = "integrado"
+location = "WSL: /root/xsdk (hello.xex em output/samples/hello.xex)"
+usage = "output/samples/hello.xex validado no Xenia Canary (tools do menu: Testar XEX no Xenia)"
+note = "Caminho Xbox 360 do Recomp360. O jogo ainda nao tem XEX: falta o runtime/ABI Xenon."
+
+[[tool]]
+name = "Xenia Canary"
+repo = "https://github.com/xenia-canary/xenia-canary"
+license = "BSD-3-Clause"
+role = "Emulador de Xbox 360 para testar XEX"
+status = "integrado"
+location = "%TEMP%\\nuvio-decoder-smoke\\xenia_canary.exe"
+usage = "recomp360.py: Testar XEX no Xenia / comando xenia"
+note = "hello.xex (xsdk) carregou e executou por 12 s sem crash."
+
+[[tool]]
+name = "Capstone"
+repo = "https://github.com/capstone-engine/capstone"
+license = "BSD-3-Clause"
+role = "Desmontagem MIPS32 para o relatorio do ELF"
+status = "integrado"
+location = "Python 3.15: capstone 5.0.7"
+usage = "src/core/elf_analyzer/elf_report.py"
+note = "MIPS32 aproximado; instrucoes MMI/VU do R5900 podem aparecer como .byte."
+
+[[tool]]
+name = "pyelftools"
+repo = "https://github.com/eliben/pyelftools"
+license = "Public Domain (Unlicense)"
+role = "Leitura de cabecalho/secoes/segmentos/simbolos ELF"
+status = "integrado"
+location = "Python 3.15: pyelftools 0.33"
+usage = "src/core/elf_analyzer/elf_report.py"
+
+[[tool]]
+name = "LIEF"
+repo = "https://github.com/lief-project/LIEF"
+license = "Apache-2.0"
+role = "Analise de formatos executaveis (ELF) - alternativa mais completa"
+status = "plano"
+location = "nao instalado"
+usage = "previsto: src/core/elf_analyzer (modulo opcional)"
+note = "Fallback atual: pyelftools + leitor proprio. Instalar via pip quando houver wheel para Python 3.15."
+
+[[tool]]
+name = "LLVM"
+repo = "https://github.com/llvm/llvm-project"
+license = "Apache-2.0 WITH LLVM-exception"
+role = "Infraestrutura de IR/otimizacao (avaliada; adiada)"
+status = "avaliado"
+location = "nao instalado"
+usage = "nenhum no momento"
+note = "Nao tem backend Xbox 360/XEX nem ABI Xenon pronta. xsdk (GCC) cobre o build. Reavaliar so se precisarmos de lifting MIPS->LLVM IR."
+
+[[tool]]
+name = "OpenXeChain / SynthXEX"
+repo = "https://github.com/OpenXeChain/SynthXEX"
+license = "verificar no repositorio"
+role = "Estudo do formato XEX2 / empacotamento Xbox 360"
+status = "avaliado"
+location = "nao clonado"
+usage = "referencia futura para gerar XEX do jogo"
+note = "xsdk ja empacota XEX (hello.xex). SynthXEX fica como referencia/alternativa."
+
+[[tool]]
+name = "EERecomp"
+repo = "https://github.com/PS2-Recomp-Tool/EERecomp"
+license = "verificar no repositorio"
+role = "Referencia: analisador ELF, decodificador R5900, runtime PS2"
+status = "avaliado"
+location = "clone de auditoria lento/incompleto em /root/eerecomp_audit"
+usage = "nenhum no momento"
+note = "Auditar licenca e maturidade antes de aproveitar qualquer modulo."
+
+[[tool]]
+name = "Unicorn"
+repo = "https://github.com/unicorn-engine/unicorn"
+license = "GPL-2.0"
+role = "Emulacao de CPU para testes diferenciais de funcoes isoladas"
+status = "plano"
+location = "nao instalado"
+usage = "previsto: tests/"
+note = "Util para comparar funcoes recompiladas com execucao de referencia (junto com PCSX2)."
+
+[[tool]]
+name = "CMake / Ninja"
+repo = "https://github.com/Kitware/CMake"
+license = "BSD-3-Clause"
+role = "Build do PS2Recomp e runtime no WSL"
+status = "instalado"
+location = "WSL Debian: cmake 3.31.6 + ninja"
+usage = "build/ e build_runtime/ do PS2Recomp"
+
+[[tool]]
+name = "Dear ImGui"
+repo = "https://github.com/ocornut/imgui"
+license = "MIT"
+role = "Interface grafica nativa (C++) - alternativa futura"
+status = "plano"
+location = "nao instalado"
+usage = "previsto: painel grafico do runtime"
+
+[[tool]]
+name = "PySide6"
+repo = "https://doc.qt.io/qtforpython-6/"
+license = "LGPL-3.0"
+role = "Interface grafica Python (futura)"
+status = "plano"
+location = "nao instalado"
+usage = "previsto: UI grafica; UI atual e o menu de terminal recomp360.py"
+
+[[tool]]
+name = "ffmpeg"
+repo = "https://ffmpeg.org"
+license = "GPL/LGPL (builds variam)"
+role = "Conversao de video .pss -> .mp4 e audio"
+status = "instalado"
+location = "ffmpeg\\ffmpeg-master-latest-win64-gpl\\bin\\ffmpeg.exe"
+usage = "tools/vag2wav.py (VAG->WAV) e extracao de video .pss"
+
+[[tool]]
+name = "cuphead360 (referencia estudada)"
+repo = "https://github.com/dougieprishpreed/cuphead360"
+license = "sem LICENSE na raiz (nao copiar codigo)"
+role = "Referencia de padroes de build xsdk/CMake e flags (-fsigned-char, -fno-strict-aliasing, -fno-branch-count-reg)"
+status = "referencia"
+location = "externo"
+usage = "somente estudo de arquitetura/flags; nenhum codigo incorporado"
+
+[[tool]]
+name = "PSX360 1.4 (referencia binaria estudada)"
+repo = "local: referencias/PSX360 1.4 (Gameplay do Boy, baseado no PCSXR-360 2.1.1)"
+license = "sem codigo-fonte na pasta; nao copiar .xex nem shaders sem licenca clara"
+role = "Referencia de comportamento: PS1 (GPU/CD/SPU/controle) rodando no Xbox 360, estrutura de pastas e filtros"
+status = "referencia"
+location = "referencias/ (somente no PC do usuario; nao vai para o GitHub)"
+usage = "somente estudo de comportamento; nenhum codigo/binario incorporado"
+
+[[tool]]
+name = "PCSXR-360 (referencia estudada)"
+repo = "https://github.com/Wolf3s/pcsxr-360"
+license = "GPLv2 ou posterior (cabecalhos; sem LICENSE na raiz)"
+role = "Referencia de comportamento de hardware PS1 no 360: psxhw (MMIO), psxcounters (timers/VBlank), gpu, cdrom, sio, spu, psxhle (HLE de BIOS)"
+status = "referencia"
+location = "externo"
+usage = "estudar registradores/comportamento e escrever o nosso; codigo GPL so entra com decisao do usuario sobre licenciamento compativel"
+
+[[tool]]
+name = "Emuladores 360 com fonte (referencias estudadas)"
+repo = "FreePSX (Logic Sunrise); Salvia 360/RetroArch 360 (libretro, GPL); FCE360-Enhanced e Snes360-Enhanced (frankischilling, Direct3D); Genesis Plus 360; PPSSPP 360"
+license = "variadas (GPL nas familias PCSX/libretro); verificar antes de qualquer reuso"
+role = "Referencia de apresentacao/input/audio no Xbox 360 e de comportamento PS1 (cores PCSX-ReARMed)"
+status = "referencia"
+location = "externo"
+usage = "somente estudo de padroes/comportamento; nenhum codigo incorporado"

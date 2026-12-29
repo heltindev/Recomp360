@@ -1,6 +1,7 @@
 # Imagens de disco, jogos comerciais e arquivos extraidos
 games/
 PS2_GAMES/
+"1. PS2_GAMES/"
 *.iso
 *.bin
 *.cue
@@ -28,6 +29,9 @@ PS2_GAMES/
 output/
 REVERSE_ENGINEERING/
 XEX_GAMES/
+"2. REVERSE_ENGINEERING/"
+"3. XBOX360_CODE/"
+"4. XEX_GAMES/"
 logs/
 cache/
 *.log
