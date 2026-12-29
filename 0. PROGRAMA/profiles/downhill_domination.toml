@@ -1,8 +1,0 @@
-# Perfil do jogo (gerado pelo Recomp360; pode editar)
-
-name = "Downhill Domination (USA)"
-slug = "downhill_domination"
-platform = "ps2"
-kind = "ps2-elf"
-executable = "SCUS_971.77"
-image = "image/Downhill Domination (USA).iso"
