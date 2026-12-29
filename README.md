@@ -144,7 +144,12 @@ Xenia Canary (teste)                  ← falta GPU/CD/SPU/controle do PS1 p/ jo
 
 ### Jogos
 
-- **Downhill Domination (USA)** — PS2, `SCUS_971.77` (ELF R5900). Alvo principal; recompilado.
+- **Pink Pong (Europe)** — PS2, `SLES_525.19` (ELF R5900, PAL, 1.612.984 bytes).
+  Importado e recompilado em 29/12/2026: análise com 274 stubs SCE, 349 funções de
+  biblioteca sem handler, 1 jump table; recompilação 3.014/3.221 funções (93,6%),
+  265 stubs, 0 falhas de decodificação, 51 MB de C++ no WSL. Próximo bloqueio:
+  compilar/rodar o runtime PC e depois o runtime Xbox 360/XEX.
+- **Downhill Domination (USA)** — PS2, `SCUS_971.77` (ELF R5900). Recompilado.
 - **Pong: The Next Level (USA)** — ⚠️ **é a versão de PlayStation 1** (`SLUS_808.89`, `PS-X EXE`,
   R3000A; `BOOT=cdrom:\slus_808.89;1`). O PS2Recomp rejeita (`Failed to parse ELF file`).
   Pong: The Next Level nunca foi lançado para PS2 (plataformas: PS1, Windows, GBC, Mac).
