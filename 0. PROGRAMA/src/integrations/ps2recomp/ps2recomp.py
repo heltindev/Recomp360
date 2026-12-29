@@ -244,6 +244,18 @@ if grep -q '^PS2X_ENABLE_LTO:BOOL=ON' build_runtime/CMakeCache.txt 2>/dev/null; 
   echo "@@PROG [0/1] desligando LTO (build de iteracao)..."
   cmake -S . -B build_runtime -DPS2X_ENABLE_LTO=OFF > "$W/cmake_reconf.log" 2>&1 || {{ tail -5 "$W/cmake_reconf.log"; exit 2; }}
 fi
+# register_functions.cpp = um construtor de ~60 mil linhas: em -O3 (dentro do
+# unity_0) leva varios minutos. Compila separado e sem otimizacao (so preenche tabela).
+if ! grep -q RECOMP360_FAST_REGISTER ps2xRuntime/CMakeLists.txt; then
+  cat >> ps2xRuntime/CMakeLists.txt <<'CMEOF'
+
+# RECOMP360_FAST_REGISTER
+set_source_files_properties("${{CMAKE_CURRENT_SOURCE_DIR}}/src/runner/register_functions.cpp" PROPERTIES
+    SKIP_UNITY_BUILD_INCLUSION TRUE
+    SKIP_PRECOMPILE_HEADERS TRUE
+    COMPILE_OPTIONS "-O0")
+CMEOF
+fi
 cmake --build build_runtime -j {int(jobs)} > "$W/runtime_build.log" 2>&1 &
 pid=$!
 while kill -0 $pid 2>/dev/null; do

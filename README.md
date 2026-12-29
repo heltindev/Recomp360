@@ -177,16 +177,16 @@ Xenia Canary (teste)                  ← falta GPU/CD/SPU/controle do PS1 p/ jo
 
 | Etapa | Status |
 |---|---|
-| Menu de um botão + progresso ao vivo (spinner/ETA/log, retomada com Ctrl+C) + modo admin/dev | ✅ tudo dentro do `Recomp360.cmd` (testes/utilitários embutidos, `test` 10/10); pastas numeradas `0. PROGRAMA/`, `1. PS2_GAMES/`, `2. REVERSE_ENGINEERING/`, `3. XEX_GAMES/` |
+| Menu de um botão + progresso ao vivo (spinner/ETA/log, retomada com Ctrl+C) + modo admin/dev | ✅ tudo dentro do `Recomp360.cmd` (testes/utilitários embutidos, `test` 10/10); pastas numeradas `0. PROGRAMA/`, `1. PS2_GAMES/`, `2. REVERSE_ENGINEERING/`, `3. XBOX360_CODE/`, `4. XEX_GAMES/` |
 | Toolchain xsdk → XEX → Xenia | ✅ `hello.xex` de exemplo do xsdk carregou e rodou no Xenia Canary (validado em 29/12/2026) |
 | Extração de discos | ✅ ISO e BIN/CUE (2352) → ISO → arquivos (Pong: 148 arq.; DD já extraído) |
 | Análise ELF (PS2Recomp) no Downhill Domination | ✅ 127 stubs SCE, 243 sem handler, 1 jump table |
 | Recompilação Downhill Domination | ✅ 5.248/5.373 funções (97,7%) → 90 MB de C++, 0 falhas |
-| Runtime PC (`ps2EntryRunner`) | ⏳ link LTO em andamento no WSL |
-| Teste do jogo no PC (WSLg) | 🔜 primeira execução |
+| Runtime PC (`ps2EntryRunner`) | ✅ gerado para o Downhill Domination (Demo) em 29/12/2026 (`2. REVERSE_ENGINEERING/Downhill Domination (USA) (Demo)/bin/ps2EntryRunner`, 48.981.872 bytes); menu mostra "runtime PC pronto" |
+| Teste do jogo no PC (WSLg) | 🔜 primeira execução (opção [6] Rodar no PC); o jogo ainda não foi executado |
 | Runtime PS2 no Xbox 360 (xsdk) | 🔜 |
 | Pong PS1 recompilado | ✅ 804 funções, 117.081/117.081 instruções (com a entrada extra `0x800d66b4`); polling identificado: lê GPUSTAT `0x1F801814` e Timer0 `0x1F801110` milhões de vezes recebendo 0. Corrigidos espelhamento da RAM (pilha em `0x807fffxx` se perdia), GPUSTAT com bits de pronto e timers contando; reteste do boot pendente (imagem do Pong ausente de `1. PS2_GAMES/` em 29/12/2026) |
-| Build de desenvolvimento PS2 (PC) | ✅ LTO desligado no dev (`PS2X_ENABLE_LTO=OFF`): o link com `-flto=auto` (16 processos) estourou a RAM do WSL (7 GB) e falhou; reconstrução completa sem LTO levou 18m21s com outro build concorrendo, e builds seguintes são incrementais. LTO continua disponível para release ligando a opção de volta |
+| Build de desenvolvimento PS2 (PC) | ✅ LTO desligado no dev (`PS2X_ENABLE_LTO=OFF`): o link com `-flto=auto` (16 processos) estourou a RAM do WSL (7 GB) e falhou. LTO continua disponível para release ligando a opção de volta. **Correção de lentidão (29/12/2026):** o `register_functions.cpp` é um construtor gigante (~62 mil linhas) que era compilado dentro do unity com `-O3` e prendia o fim do build sozinho num núcleo por 7 min ou mais; agora compila separado com `-O0` (só preenche a tabela de funções na inicialização, sem afetar o desempenho do jogo). A mudança está em `0. PROGRAMA/src/integrations/ps2recomp/ps2recomp.py` e o programa acrescenta o ajuste (`RECOMP360_FAST_REGISTER`) ao `CMakeLists.txt` do PS2Recomp no próximo build de cada instalação. Medições no Downhill Domination (Demo): build completo ~18 min → **6 min 10 s**; rodar de novo sem mudanças: **8 s**; `register_functions.cpp`: 7+ min → **7 s** |
 | Velocidade da reescrita | ✅ compilação PS1 em paralelo (antes serial), jobs até 8 (`RECOMP360_JOBS`), cópia do C++ gerado em um processo só, header embutido/CMakeLists só reescritos se mudarem (ninja incremental de verdade) |
 | Pink Pong no PC (pilha de callbacks) | ⚠️ erro `EE invocation stack space exhausted` após o `SetupHeap`; causa provável: a pilha principal do jogo cobre a janela de callbacks (1 MB no topo da RAM) e `reserveAsyncCallbackStack` retorna 0. Correção defensiva aplicada no PS2Recomp do WSL (estende a janela para baixo sem invadir o heap, com log `[asyncstack]`; backup/diff em `/root/recomp360/backup/`), **ainda não provada** porque a imagem/ELF do Pink Pong não estava em `1. PS2_GAMES/` no reteste de 29/12/2026 |
 | Pong PS1 no Xenia | ✅ o `.xex` gerado com `build-xex` (7.557.120 bytes) carregou e executou o boot no Xenia Canary mantendo o título vivo; ⚠️ esse arquivo não está mais no PC (`4. XEX_GAMES/` vazia em 29/12/2026) e precisa ser gerado de novo quando a imagem do Pong voltar; ❌ ainda não é jogável (GPU/CD/áudio do PS1 não emulados; no Xenia o `xsdk_present_open` falha por falta de display controller) |
@@ -256,8 +256,9 @@ ainda **não executou** nem no PC. Em ordem de prioridade, falta:
 - [ ] **Testar em console real** (RGH/JTAG): até hoje só Xenia Canary.
 
 ### 2. Downhill Domination (PS2) rodando
-- [ ] Terminar o link do runtime PC (`ps2EntryRunner`), primeiro sem LTO e com menos
-      jobs em paralelo, e fazer a **primeira execução no PC** (WSLg).
+- [x] Terminar o link do runtime PC (`ps2EntryRunner`) sem LTO e com o
+      `register_functions.cpp` em `-O0` (build completo da Demo em 6 min 10 s).
+- [ ] Fazer a **primeira execução no PC** (WSLg) — opção [6] Rodar no PC.
 - [ ] Implementar os stubs SCE que forem realmente chamados (243 sem handler na
       análise; logar cada um e implementar só os que aparecerem).
 - [ ] Portar o runtime PS2 para o Xbox 360 (xsdk): EE/VU/GS/IOP/SPU2, gráfico, som,
@@ -295,7 +296,9 @@ ainda **não executou** nem no PC. Em ordem de prioridade, falta:
   conforme o boot avançar.
 - **PS2Recomp rejeita o Pong** (`Failed to parse ELF file`): esperado, é PS1
   (`PS-X EXE`), não ELF de PS2. Use a engine PS1 própria.
-- **Runtime PC do PS2 ainda sem primeira execução**: link LTO em andamento; nada do
+- **Runtime PC do PS2 ainda sem primeira execução**: o `ps2EntryRunner` da Demo já
+  foi gerado (build completo em 6 min 10 s após a correção do
+  `register_functions.cpp` em `-O0`), mas o jogo ainda não foi executado; nada do
   Downhill Domination foi validado rodando ainda.
 - **Nada validado em console real** (RGH/JTAG): todos os testes de XEX foram no
   Xenia Canary.
