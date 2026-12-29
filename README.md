@@ -60,13 +60,32 @@ os `.o` já compilados são reaproveitados (retomada).
    `cmake --build` do runtime de PC.
 
 No PS2 já sai um **XEX de diagnóstico** do Downhill
-(`4. XEX_GAMES/downhill_diagnostico.xex`, 38.215.680 bytes): ele roda no Xenia e
-executa código recompilado, mas fica com **tela preta e não inicia o jogo** — sem
-imagem, sem som e sem controle (o runtime ainda não tem vídeo). Não é jogável; é
-prova de execução e ferramenta de depuração (o log mostra até onde o boot chegou).
-Último teste (29/12/2026): recompilação completa dos 169 lotes sem erro em 277 s
-e o boot avançou além do `InitAlarm`/`InitThread`, parando numa syscall instalada
-sem função (`0x80075000`, `pc=0x0025CF88`).
+(`4. XEX_GAMES/downhill_diagnostico.xex`, 38.227.968 bytes na geração mais recente
+conferida em 29/12/2026 às 18:02): ele roda no Xenia e executa código recompilado,
+mas fica com **tela preta e não inicia o jogo** — sem imagem, sem som e sem
+controle (o runtime ainda não tem vídeo GS/VU1). Não é jogável; é prova de
+execução e ferramenta de depuração (o log mostra até onde o boot chegou).
+O boot já passou do `InitAlarm`/`InitThread`, do `sceSifBindRpc` (resposta
+simulada "conectado", sem IOP real), da inicialização de controle/memory card
+(`scePadInit`/`sceMcInit`, ainda stubs) e da espera da biblioteca de som 989snd
+(respostas RPC simuladas, sem áudio). O `sceCdRead` lê a ISO de verdade
+(`4. XEX_GAMES/disc.iso` é um hardlink da ISO original — não editar esse arquivo)
+e o próprio jogo imprime `Size of file TOC 77544`.
+Bloqueio atual: numa execução o jogo disparou um **assert interno repetidas vezes
+e depois saltou para o endereço inválido `0x65737361`** (letras de texto, sinal de
+memória corrompida); a instrumentação inicial não capturou quem chama o assert.
+A instrumentação foi reforçada em `0. PROGRAMA/x360_runtime.cpp` (dump de
+endereços de código da pilha do jogo no primeiro `assertion` via `write` e log
+`R360: assert chamado` ao entrar no alvo `0x252778`). No log mais recente
+conferido (`4. XEX_GAMES/downhill_diagnostico.xex.xenia.log`, 29/12/2026 18:02)
+não há linha de assert: o boot lê setores do disco, imprime mensagens do jogo
+(`Dialog location 176333`, `controlDataSize: 4915220, sampleTableSize: 49872`) e
+para por orçamento em laço chamando a syscall `0x64` (`a1=3`), com
+`PAROU: laco longo demais (orcamento) 0x01312D01 (ultimo alvo 0x002582A0)` e
+`fim, pc=0x001FF1C0`. Ou seja: **continua com tela preta e não inicia o jogo**;
+o próximo passo é confirmar se o assert/memória corrompida ainda ocorre, registrar
+os endereços de retorno direto da pilha do jogo e corrigir a causa (e o laço da
+syscall `0x64`, se for o bloqueio vigente).
 Se faltar a imagem do jogo, o programa avisa o caminho esperado em `1. PS2_GAMES/`.
 
 Também funciona por linha de comando (`--no-color` opcional):
@@ -190,7 +209,7 @@ Xenia Canary (teste)                  ← falta GPU/CD/SPU/controle do PS1 p/ jo
 | Análise ELF (PS2Recomp) no Downhill Domination | ✅ 127 stubs SCE, 243 sem handler, 1 jump table |
 | Recompilação Downhill Domination | ✅ 5.248/5.373 funções (97,7%) → 90 MB de C++, 0 falhas |
 | Runtime PC (`ps2EntryRunner`) | ✅ gerado para o Downhill Domination (Demo) em 29/12/2026 (`2. REVERSE_ENGINEERING/Downhill Domination (USA) (Demo)/bin/ps2EntryRunner`, 48.981.872 bytes); menu mostra "runtime PC pronto" |
-| XEX de diagnóstico PS2 (Downhill) | ⚠️ `4. XEX_GAMES/downhill_diagnostico.xex` (38.215.680 bytes, 29/12/2026): roda no Xenia, acha o entry `0x0010A008` e executa código recompilado, mas fica com **tela preta e não inicia o jogo** (sem imagem/som/controle; Back sai). Primeira versão travava em laço no começo (`pc=0x0010A12C`, limpeza de BSS) após acesso a `FFFFFFF0`; causa provada: `_mm_extract_epi32(v,0)` no big-endian devolve a metade alta do registrador de 128 bits — corrigido na reescrita (índice `i^1`, acessos 16/32/64 com byteswap e 128 bits por metades de 64 little-endian). Depois o boot passou do BSS e fez `SetupThread`/`SetupHeap`, mas travava em laço chamando a syscall `0x83` (FindAddress); o runtime passou a manter a tabela de syscalls do EE na RDRAM (`SetSyscall` `0x74` instala as rotinas do próprio jogo, que são chamadas de volta). Depois o boot chamava o stub `InitAlarm` e encerrava em `pc=0x00000000`; causa provada: `getRegU32` lia a metade errada do registrador no big-endian e devolvia 0 como endereço de retorno — corrigido em `x360_build.py`, ajustando as leituras de 32 bits em todo o código reescrito (backup `x360_build.py.antes_lanes.bak` no PC; outras operações de 32 bits gráficas/vetoriais podem ter o mesmo problema e ainda não foram revisadas). No teste mais recente (29/12/2026, recompilação completa dos 169 lotes sem erro em 277 s, XEX de 38.215.680 bytes) o boot passou do `InitAlarm` e do `InitThread`, instalou e chamou syscalls do próprio jogo e parou em `PAROU: syscall instalada sem funcao 0x80075000` (`pc=0x0025CF88`) — ou seja, **continua com tela preta e não inicia o jogo**, sem vídeo/som/controle; o próximo bloqueio é resolver essa syscall sem função e os handlers/stubs seguintes do boot, depois o restante do runtime (threads, disco, GS, som, controle). Geração automática pelo menu (um botão) ou `0. PROGRAMA/Compilar_X360.cmd`: SIMDe traduz o SIMD x86, a reescrita ajusta os bytes e o xsdk compila os 169 lotes para PowerPC sem erro (~4 min 30 s); objetos em `/root/x360probe/obj` no WSL. Log: `%TEMP%\nuvio-decoder-smoke\cache\downhill_diagnostico.log` |
+| XEX de diagnóstico PS2 (Downhill) | ⚠️ `4. XEX_GAMES/downhill_diagnostico.xex` (38.227.968 bytes, 29/12/2026 18:02): roda no Xenia, acha o entry `0x0010A008` e executa código recompilado, mas fica com **tela preta e não inicia o jogo** (sem imagem/som/controle; Back sai). Primeira versão travava em laço no começo (`pc=0x0010A12C`, limpeza de BSS) após acesso a `FFFFFFF0`; causa provada: `_mm_extract_epi32(v,0)` no big-endian devolve a metade alta do registrador de 128 bits — corrigido na reescrita (índice `i^1`, acessos 16/32/64 com byteswap e 128 bits por metades de 64 little-endian). Depois o boot passou do BSS e fez `SetupThread`/`SetupHeap`, mas travava em laço chamando a syscall `0x83` (FindAddress); o runtime passou a manter a tabela de syscalls do EE na RDRAM (`SetSyscall` `0x74` instala as rotinas do próprio jogo, que são chamadas de volta). Depois o boot chamava o stub `InitAlarm` e encerrava em `pc=0x00000000`; causa provada: `getRegU32` lia a metade errada do registrador no big-endian e devolvia 0 como endereço de retorno — corrigido em `x360_build.py`, ajustando as leituras de 32 bits em todo o código reescrito (backup `x360_build.py.antes_lanes.bak` no PC; outras operações de 32 bits gráficas/vetoriais podem ter o mesmo problema e ainda não foram revisadas). Depois (29/12/2026) o boot passou do `InitAlarm`/`InitThread` e da syscall sem função, do `sceSifBindRpc` com resposta simulada "conectado" (sem IOP real; `client->server` no offset 36), de `scePadInit`/`sceMcInit` (stubs) e da espera da biblioteca de som 989snd com respostas RPC simuladas (versão 3.0 devolvida ao cliente `0x75C7E0` função 1 e buffer de retorno marcado com `-1` no início/fim; sem áudio). `write`/`memset`/`memcpy`/`memmove` funcionam no runtime e as mensagens do próprio jogo aparecem no log. O `sceCdRead` lê setores da ISO de verdade (`game:\\disc.iso`; `4. XEX_GAMES/disc.iso` é hardlink da ISO original, não editar) e o jogo imprime `Size of file TOC 77544` (índice de arquivos de 0 para 77.544 bytes). Bloqueio relatado: **assert interno repetido e salto para `0x65737361`** (letras de texto = memória corrompida), sem a instrumentação inicial capturar quem chama o assert; instrumentação reforçada em `x360_runtime.cpp` (dump da pilha no primeiro `assertion` e `R360: assert chamado` no alvo `0x252778`). No log mais recente conferido (29/12/2026 18:02, XEX de 38.227.968 bytes) não há assert: lê setores, imprime `Dialog location 176333` e `controlDataSize: 4915220, sampleTableSize: 49872` e para por orçamento em laço da syscall `0x64` (`a1=3`), `PAROU: laco longo demais (orcamento) 0x01312D01 (ultimo alvo 0x002582A0)`, `fim, pc=0x001FF1C0` — **tela preta, não inicia o jogo**, sem vídeo/som/controle. Geração pelo menu (um botão) ou `Recomp360.cmd x360 [build|link]` (os scripts `x360_build.py`/`x360_xex.py` e os demais `.py` vivem embutidos no `Recomp360.cmd`): SIMDe traduz o SIMD x86, a reescrita ajusta os bytes e o xsdk compila os 169 lotes para PowerPC sem erro; objetos em `/root/x360probe/obj` no WSL. Log: `4. XEX_GAMES/downhill_diagnostico.xex.xenia.log` |
 | Teste do jogo no PC (WSLg) | 🔜 primeira execução (opção [6] Rodar no PC); o jogo ainda não foi executado |
 | Runtime PS2 no Xbox 360 (xsdk) | 🔜 |
 | Pong PS1 recompilado | ✅ 804 funções, 117.081/117.081 instruções (com a entrada extra `0x800d66b4`); polling identificado: lê GPUSTAT `0x1F801814` e Timer0 `0x1F801110` milhões de vezes recebendo 0. Corrigidos espelhamento da RAM (pilha em `0x807fffxx` se perdia), GPUSTAT com bits de pronto e timers contando; reteste do boot pendente (imagem do Pong ausente de `1. PS2_GAMES/` em 29/12/2026) |
@@ -222,7 +241,7 @@ Xenia Canary (teste)                  ← falta GPU/CD/SPU/controle do PS1 p/ jo
 Resumo honesto: o Recomp360 já **recompilou** o Pong (PS1) e o `.xex` **abriu e executou
 o boot no Xenia**, mas o jogo ainda **não é jogável**, a imagem dele precisa voltar
 para `1. PS2_GAMES/` e o Downhill Domination (PS2)
-ainda **não executou** nem no PC. Em ordem de prioridade, falta:
+já executou no PC e no XEX de diagnóstico do Xenia (tela preta, lendo o disco), mas ainda **não é jogável** em nenhum dos dois. Em ordem de prioridade, falta:
 
 ### 1. Pong (PS1) jogável no Xenia/Xbox 360 — bloqueio atual
 - [x] **Identificar o polling em `0x800ded88`** (29/12/2026): instrumentação MMIO
@@ -266,11 +285,24 @@ ainda **não executou** nem no PC. Em ordem de prioridade, falta:
 ### 2. Downhill Domination (PS2) rodando
 - [x] Terminar o link do runtime PC (`ps2EntryRunner`) sem LTO e com o
       `register_functions.cpp` em `-O0` (build completo da Demo em 6 min 10 s).
-- [ ] Fazer a **primeira execução no PC** (WSLg) — opção [6] Rodar no PC.
-- [ ] Implementar os stubs SCE que forem realmente chamados (243 sem handler na
-      análise; logar cada um e implementar só os que aparecerem).
-- [ ] Portar o runtime PS2 para o Xbox 360 (xsdk): EE/VU/GS/IOP/SPU2, gráfico, som,
-      controle e leitura de disco; gerar o `.xex` do jogo e testar no Xenia.
+- [x] **Primeira execução no PC** (WSLg): o jogo rodou os 20 s do teste sem encerrar
+      sozinho (`EXIT=124` é o timeout do teste), aparentemente esperando o vídeo
+      MPEG de abertura (decodificador sem dados, `sawInput=0`); contorno possível:
+      pular o vídeo quando nenhum dado chegar, para tentar chegar ao menu.
+- [x] XEX de diagnóstico no Xenia executando código recompilado, lendo o disco
+      (`sceCdRead`, TOC de 77.544 bytes) e passando das esperas de RPC/som com
+      respostas simuladas (tela preta, sem vídeo/som/controle).
+- [ ] **Corrigir o assert/memória corrompida** (assert repetido e salto para
+      `0x65737361`) e/ou o laço atual da syscall `0x64`: registrar endereços de
+      retorno direto da pilha do jogo, achar quem chama o assert e corrigir a
+      causa, sem contorno que esconda o erro.
+- [ ] Implementar os stubs SCE que forem realmente chamados (controle, memory
+      card, threads e o restante do IOP; logar cada um e implementar só os que
+      aparecerem). As respostas RPC simuladas (sceSifBindRpc/989snd) são contorno
+      específico deste jogo, não IOP de verdade.
+- [ ] Portar o vídeo (GS/VU1) e o restante do runtime PS2 para o Xbox 360 (xsdk):
+      EE/VU/GS/IOP/SPU2, gráfico, som e controle. Sem GS/VU1 a tela continua preta;
+      essa é a maior parte do trabalho.
 
 ### 3. Programa em geral
 - [ ] Automatizar o ciclo recompilar → build-xex → testar no Xenia num comando só,
@@ -308,6 +340,13 @@ ainda **não executou** nem no PC. Em ordem de prioridade, falta:
   foi gerado (build completo em 6 min 10 s após a correção do
   `register_functions.cpp` em `-O0`), mas o jogo ainda não foi executado; nada do
   Downhill Domination foi validado rodando ainda.
+- **Downhill no XEX: assert/memória corrompida e laço de syscall**: numa execução
+  o jogo disparou assert repetido e saltou para `0x65737361` (texto na memória);
+  a instrumentação inicial não capturou o chamador. No log de 29/12/2026 18:02 o
+  assert não aparece e o boot para por orçamento em laço da syscall `0x64`
+  (`pc=0x001FF1C0`, último alvo `0x002582A0`), após ler o disco (TOC 77.544).
+  Tela preta nos dois casos: sem GS/VU1 não há imagem, e as respostas RPC do
+  `sceSifBindRpc`/989snd são simuladas (sem IOP/áudio de verdade).
 - **Nada validado em console real** (RGH/JTAG): todos os testes de XEX foram no
   Xenia Canary.
 
