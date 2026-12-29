@@ -165,3 +165,30 @@ role = "Referencia de padroes de build xsdk/CMake e flags (-fsigned-char, -fno-s
 status = "referencia"
 location = "externo"
 usage = "somente estudo de arquitetura/flags; nenhum codigo incorporado"
+
+[[tool]]
+name = "PSX360 1.4 (referencia binaria estudada)"
+repo = "local: referencias/PSX360 1.4 (Gameplay do Boy, baseado no PCSXR-360 2.1.1)"
+license = "sem codigo-fonte na pasta; nao copiar .xex nem shaders sem licenca clara"
+role = "Referencia de comportamento: PS1 (GPU/CD/SPU/controle) rodando no Xbox 360, estrutura de pastas e filtros"
+status = "referencia"
+location = "referencias/ (somente no PC do usuario; nao vai para o GitHub)"
+usage = "somente estudo de comportamento; nenhum codigo/binario incorporado"
+
+[[tool]]
+name = "PCSXR-360 (referencia estudada)"
+repo = "https://github.com/Wolf3s/pcsxr-360"
+license = "GPLv2 ou posterior (cabecalhos; sem LICENSE na raiz)"
+role = "Referencia de comportamento de hardware PS1 no 360: psxhw (MMIO), psxcounters (timers/VBlank), gpu, cdrom, sio, spu, psxhle (HLE de BIOS)"
+status = "referencia"
+location = "externo"
+usage = "estudar registradores/comportamento e escrever o nosso; codigo GPL so entra com decisao do usuario sobre licenciamento compativel"
+
+[[tool]]
+name = "Emuladores 360 com fonte (referencias estudadas)"
+repo = "FreePSX (Logic Sunrise); Salvia 360/RetroArch 360 (libretro, GPL); FCE360-Enhanced e Snes360-Enhanced (frankischilling, Direct3D); Genesis Plus 360; PPSSPP 360"
+license = "variadas (GPL nas familias PCSX/libretro); verificar antes de qualquer reuso"
+role = "Referencia de apresentacao/input/audio no Xbox 360 e de comportamento PS1 (cores PCSX-ReARMed)"
+status = "referencia"
+location = "externo"
+usage = "somente estudo de padroes/comportamento; nenhum codigo incorporado"

@@ -44,14 +44,60 @@ struct PS1Memory {
     std::array<uint8_t, RAM_SIZE> ram{};
     std::array<uint8_t, SCRATCH_SIZE> scratchpad{};
 
+    // Registro de acessos MMIO (fora de RAM/scratchpad): evidencia do que o
+    // jogo espera do hardware. Deduplicado por endereco+direcao, com contagem
+    // e ultimo valor. O runner imprime o resumo no diagnostico.
+    struct MmioEvent {
+        uint32_t addr = 0;
+        uint32_t last_value = 0;
+        uint32_t count = 0;
+        uint8_t size = 0;
+        bool write = false;
+        bool used = false;
+    };
+    static constexpr uint32_t MMIO_LOG_MAX = 256;
+    std::array<MmioEvent, MMIO_LOG_MAX> mmio_log{};
+    uint32_t mmio_log_dropped = 0;
+
+    inline void log_mmio(uint32_t addr, uint32_t value, uint8_t size, bool write) {
+        const uint32_t p = to_phys(addr);
+        for (auto& e : mmio_log) {
+            if (e.used && e.addr == p && e.write == write) {
+                e.last_value = value;
+                ++e.count;
+                return;
+            }
+        }
+        for (auto& e : mmio_log) {
+            if (!e.used) {
+                e = MmioEvent{p, value, 1, size, write, true};
+                return;
+            }
+        }
+        ++mmio_log_dropped;
+    }
+
     static inline uint32_t to_phys(uint32_t addr) {
         return addr & 0x1FFFFFFFu;
     }
 
+    // Registradores de hardware (0x1F801000-0x1F803FFF): armazenamento generico
+    // + comportamento minimo dos registradores que o boot consulta em polling.
+    static constexpr uint32_t IO_BASE = 0x1F801000u;
+    static constexpr uint32_t IO_SIZE = 0x3000u;
+    std::array<uint8_t, IO_SIZE> io{};
+    uint32_t timer_counter[3]{};
+    uint32_t gpu_gp0_last = 0;
+    uint32_t gpu_gp0_count = 0;
+    uint32_t gpu_gp1_last = 0;
+    uint32_t gpu_gp1_count = 0;
+
     inline uint8_t* ptr_for(uint32_t addr) {
         const uint32_t p = to_phys(addr);
-        if (p < RAM_SIZE) {
-            return &ram[p];
+        // RAM de 2 MB espelhada em 0x00000000-0x007FFFFF (a pilha do Pong fica
+        // em 0x807fffxx: sem o espelho, toda escrita de pilha se perdia).
+        if (p < 0x800000u) {
+            return &ram[p & (RAM_SIZE - 1u)];
         }
         if (p >= 0x1F800000u && p < 0x1F800000u + SCRATCH_SIZE) {
             return &scratchpad[p - 0x1F800000u];
@@ -59,20 +105,84 @@ struct PS1Memory {
         return nullptr;
     }
 
+    inline bool is_io(uint32_t addr) {
+        const uint32_t p = to_phys(addr);
+        return p >= IO_BASE && p < IO_BASE + IO_SIZE;
+    }
+
+    // Leitura de registrador de 32 bits com comportamento especial.
+    inline uint32_t io_read32(uint32_t addr) {
+        const uint32_t p = to_phys(addr);
+        log_mmio(addr, 0, 4, false);
+        switch (p) {
+            case 0x1F801814u: // GPUSTAT: pronto p/ comando/DMA/VRAM (bits 26,27,28)
+                return 0x1C000000u;
+            case 0x1F801810u: // GPUREAD
+                return 0;
+            case 0x1F801100u: case 0x1F801110u: case 0x1F801120u: {
+                // Contador dos timers: avanca a cada leitura (polling de tempo).
+                const uint32_t idx = (p - 0x1F801100u) >> 4;
+                timer_counter[idx] = (timer_counter[idx] + 0x40u) & 0xFFFFu;
+                return timer_counter[idx];
+            }
+            default: {
+                const uint8_t* b = &io[p - IO_BASE];
+                return static_cast<uint32_t>(b[0]) | (static_cast<uint32_t>(b[1]) << 8)
+                     | (static_cast<uint32_t>(b[2]) << 16) | (static_cast<uint32_t>(b[3]) << 24);
+            }
+        }
+    }
+
+    inline void io_write32(uint32_t addr, uint32_t v) {
+        const uint32_t p = to_phys(addr);
+        log_mmio(addr, v, 4, true);
+        if (p == 0x1F801810u) { gpu_gp0_last = v; ++gpu_gp0_count; return; } // GP0
+        if (p == 0x1F801814u) { gpu_gp1_last = v; ++gpu_gp1_count; return; } // GP1
+        if (p == 0x1F801070u) { // I_STAT: escrita limpa bits (ack de IRQ)
+            uint8_t* b = &io[p - IO_BASE];
+            const uint32_t cur = static_cast<uint32_t>(b[0]) | (static_cast<uint32_t>(b[1]) << 8);
+            const uint32_t nv = cur & v;
+            b[0] = static_cast<uint8_t>(nv & 0xFFu);
+            b[1] = static_cast<uint8_t>((nv >> 8) & 0xFFu);
+            return;
+        }
+        uint8_t* b = &io[p - IO_BASE];
+        b[0] = static_cast<uint8_t>(v & 0xFFu);
+        b[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        b[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        b[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    }
+
     inline uint8_t read8(uint32_t addr) {
         const uint8_t* p = ptr_for(addr);
-        return p ? *p : 0;
+        if (!p) {
+            if (is_io(addr)) {
+                const uint32_t v = io_read32(addr & ~3u);
+                return static_cast<uint8_t>((v >> ((addr & 3u) * 8u)) & 0xFFu);
+            }
+            log_mmio(addr, 0, 1, false); return 0;
+        }
+        return *p;
     }
 
     inline uint16_t read16(uint32_t addr) {
         const uint8_t* p = ptr_for(addr);
-        if (!p) return 0;
+        if (!p) {
+            if (is_io(addr)) {
+                const uint32_t v = io_read32(addr & ~3u);
+                return static_cast<uint16_t>((v >> ((addr & 2u) * 8u)) & 0xFFFFu);
+            }
+            log_mmio(addr, 0, 2, false); return 0;
+        }
         return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
     }
 
     inline uint32_t read32(uint32_t addr) {
         const uint8_t* p = ptr_for(addr);
-        if (!p) return 0;
+        if (!p) {
+            if (is_io(addr)) return io_read32(addr);
+            log_mmio(addr, 0, 4, false); return 0;
+        }
         return static_cast<uint32_t>(p[0])
              | (static_cast<uint32_t>(p[1]) << 8)
              | (static_cast<uint32_t>(p[2]) << 16)
@@ -81,19 +191,39 @@ struct PS1Memory {
 
     inline void write8(uint32_t addr, uint8_t v) {
         uint8_t* p = ptr_for(addr);
-        if (p) *p = v;
+        if (p) { *p = v; return; }
+        if (is_io(addr)) {
+            const uint32_t a = addr & ~3u;
+            const uint32_t shift = (addr & 3u) * 8u;
+            const uint32_t cur = io_read32(a);
+            io_write32(a, (cur & ~(0xFFu << shift)) | (static_cast<uint32_t>(v) << shift));
+            return;
+        }
+        log_mmio(addr, v, 1, true);
     }
 
     inline void write16(uint32_t addr, uint16_t v) {
         uint8_t* p = ptr_for(addr);
-        if (!p) return;
+        if (!p) {
+            if (is_io(addr)) {
+                const uint32_t a = addr & ~3u;
+                const uint32_t shift = (addr & 2u) * 8u;
+                const uint32_t cur = io_read32(a);
+                io_write32(a, (cur & ~(0xFFFFu << shift)) | (static_cast<uint32_t>(v) << shift));
+                return;
+            }
+            log_mmio(addr, v, 2, true); return;
+        }
         p[0] = static_cast<uint8_t>(v & 0xFFu);
         p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
     }
 
     inline void write32(uint32_t addr, uint32_t v) {
         uint8_t* p = ptr_for(addr);
-        if (!p) return;
+        if (!p) {
+            if (is_io(addr)) { io_write32(addr, v); return; }
+            log_mmio(addr, v, 4, true); return;
+        }
         p[0] = static_cast<uint8_t>(v & 0xFFu);
         p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
         p[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);

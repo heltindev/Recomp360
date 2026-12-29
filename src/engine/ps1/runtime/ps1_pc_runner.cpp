@@ -160,6 +160,17 @@ int main(int argc, char* argv[]) {
     if (cpu.unresolved_jump) {
         std::cout << "Salto nao resolvido      : 0x" << std::hex << cpu.unresolved_jump << std::dec << "\n";
     }
+    std::cout << "Acessos MMIO (fora de RAM/scratchpad):\n";
+    for (const auto& e : mem.mmio_log) {
+        if (!e.used) continue;
+        std::cout << "  " << (e.write ? "W" : "R") << (int)e.size
+                  << " 0x" << std::hex << std::setw(8) << e.addr
+                  << " x" << std::dec << e.count
+                  << " ultimo=0x" << std::hex << e.last_value << std::dec << "\n";
+    }
+    if (mem.mmio_log_dropped) {
+        std::cout << "  (+" << mem.mmio_log_dropped << " acessos sem vaga no registro)\n";
+    }
     std::cout << "Estado final: v0=0x" << std::hex << cpu.r[2]
               << " a0=0x" << cpu.r[4] << " sp=0x" << cpu.r[29]
               << " ra=0x" << cpu.r[31] << std::dec << "\n";

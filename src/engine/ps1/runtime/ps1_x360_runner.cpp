@@ -12,6 +12,7 @@
 #include "xsdk/kernel.h"
 #include "xsdk/log.h"
 #include "xsdk/present.h"
+#include "xsdk/splash.h"
 #include "xsdk/thread.h"
 
 #include "ps1_bios.h"
@@ -76,6 +77,11 @@ void keep_alive_without_display() {
 // Xenia mostrar "Title terminated"). Mantem loop de frames ate Back+Start.
 // Verde pulsante = boot executou; vermelho = erro ao carregar o EXE.
 void show_result_screen(bool ok) {
+    // Igual ao hello do xsdk: splash primeiro (segura o display), present assume.
+    // No Xenia Canary splash/present falham (sem display controller, docs do
+    // xsdk GETTING_STARTED secao 9; observado 0xc00000b5 em 29/12/2026).
+    const NTSTATUS splash = xsdk_splash_show(500);
+    xsdk_log_write("recomp360: xsdk_splash_show=0x%08x", (unsigned)splash);
     if (!NT_SUCCESS(xsdk_gpu_open())) {
         xsdk_log_write("recomp360: xsdk_gpu_open falhou; mantendo titulo vivo sem tela");
         keep_alive_without_display();

@@ -92,6 +92,28 @@ ls -lh libps1_recomp.a
     return report
 
 
+PS1_RUNTIME_HEADERS = [
+    Path(__file__).resolve().parent / "ps1" / "recompiler" / "ps1_recomp_runtime.h",
+    Path(__file__).resolve().parent / "ps1" / "recompiler" / "ps1_gte.h",
+]
+
+
+def _refresh_ps1_runtime_headers(recomp_dir: Path) -> bool:
+    """Copia os headers do runtime p/ recomp/ se mudaram. Retorna True se mudou.
+
+    Sem isso, build-runtime/build-xex compilam contra a copia velha que o
+    'recompile' deixou em recomp/ (layout de PS1Memory divergente = ABI quebrada).
+    """
+    changed = False
+    for src in PS1_RUNTIME_HEADERS:
+        dst = recomp_dir / src.name
+        data = src.read_bytes()
+        if not dst.exists() or dst.read_bytes() != data:
+            dst.write_bytes(data)
+            changed = True
+    return changed
+
+
 PS1_RUNNER_CPP = Path(__file__).resolve().parent / "ps1" / "runtime" / "ps1_pc_runner.cpp"
 
 
@@ -104,8 +126,17 @@ def build_ps1_runner(out_dir: Path) -> tuple[bool, str]:
     bin_dir = Path(out_dir) / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     runner_bin = bin_dir / "ps1_pc_runner"
+    rebuild_lib = ""
+    if _refresh_ps1_runtime_headers(recomp_dir):
+        # Header mudou: a lib recompilada precisa ser refeita (layout/ABI).
+        recomp_wsl = ps2recomp.to_wsl(recomp_dir)
+        rebuild_lib = f"""cd {ps2recomp.shq(recomp_wsl)}
+rm -f *.o libps1_recomp.a
+printf '%s\\n' ps1_funcs_*.cpp ps1_dispatch.cpp | xargs -P 6 -I{{}} g++ -std=c++20 -O2 -Wall -c "{{}}" -o "{{}}.o"
+ar rcs libps1_recomp.a *.o
+"""
     script = f"""set -e
-g++ -std=c++20 -O2 -Wall -I {ps2recomp.shq(ps2recomp.to_wsl(recomp_dir))} \
+{rebuild_lib}g++ -std=c++20 -O2 -Wall -I {ps2recomp.shq(ps2recomp.to_wsl(recomp_dir))} \
   {ps2recomp.shq(ps2recomp.to_wsl(PS1_RUNNER_CPP))} \
   {ps2recomp.shq(ps2recomp.to_wsl(lib_path))} \
   -o {ps2recomp.shq(ps2recomp.to_wsl(runner_bin))} 2>&1
@@ -148,6 +179,7 @@ def build_xex_ps1(exe_path: Path, out_dir: Path, slug: str) -> tuple[bool, str, 
     if not Path(exe_path).exists():
         return False, f"ERRO: executavel PS1 nao encontrado: {exe_path}", None
 
+    _refresh_ps1_runtime_headers(recomp_dir)
     build_dir = out_dir / "xex_build"
     build_dir.mkdir(parents=True, exist_ok=True)
     bin_dir = out_dir / "bin"

@@ -91,3 +91,31 @@ Cada jogo tem:
 - Overlays DVP carregados dinamicamente não aparecem como funções estáticas no ELF principal.
 - Runtime do PS2Recomp é experimental e com performance ruim em VU/GS.
 - Xbox 360: 512 MB RAM, big-endian, toolchain xsdk com C++ limitado; `vulkan4xenon` é imaturo.
+
+## Estratégia PS2 — recompilação estática com substituição nativa (29/12/2026)
+
+Decisão do usuário, registrada sem mudar a prioridade atual: **terminar o Pong
+(PS1) primeiro**, porque ele valida compilador, XEX, imagem e controle com
+menos complexidade. O trabalho do PS2 abaixo só começa depois.
+
+Ideia central: código do jogo recompilado; gráficos, áudio e leitura de disco
+reescritos direto para o Xbox 360, sem emular o hardware do PS2 peça por peça.
+
+1. **Base no PC**: Downhill Domination rodando com PS2Recomp como referência
+   de comparação.
+2. **Medição**: registrar funções mais chamadas, microprogramas da VU1 e modos
+   do GS usados.
+3. **Nativo primeiro**: substituir stubs SCE de disco/áudio/controle/
+   sincronização por funções do 360.
+4. **Gráficos**: traduzir pacotes do GS para a GPU do 360, agrupando desenhos
+   e cacheando texturas convertidas.
+5. **VU1**: converter cada microprograma para C++ com VMX128; depois, se
+   compensar, vertex shaders.
+6. **Núcleos**: um para o jogo, um para geometria, um para envio de gráficos
+   e áudio.
+7. **Compilador por último**: -O2/-O3, PGO se o xsdk suportar, otimizar só o
+   que a medição apontar.
+
+Meta realista: cena na tela → menu → pista a 30 fps. Se pista simples ficar
+muito abaixo disso após os passos 4–6, parar o port 360 e ficar com a versão
+PC. Sem garantia de rodar liso; projeto longo.
