@@ -1,0 +1,48 @@
+# Imagens de disco, jogos comerciais e arquivos extraidos
+games/
+*.iso
+*.bin
+*.cue
+*.img
+*.mdf
+*.mds
+*.nrg
+*.chd
+*.zip
+*.7z
+*.rar
+
+# Executaveis de jogos e binarios gerados
+*.elf
+*.irx
+*.xex
+*.exe
+*.dll
+*.so
+*.o
+*.obj
+*.a
+
+# Saidas de analise, logs e builds por jogo
+output/
+logs/
+cache/
+*.log
+
+# Python e testes
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# Temporarios e SO
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+
+# Segredos locais
+.env
+.env.*
