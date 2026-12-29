@@ -39,11 +39,6 @@ def rewrite_header():
         src = pat.sub(fix, src)
     if done != 6:
         sys.exit(f"ERRO: esperava reescrever 6 funcoes de memoria, achei {done}")
-    # Extract de 32 bits: troca o indice dentro de cada metade de 64 bits.
-    src, n = re.subn(r"return _mm_extract_epi32\(v, (\d)\);",
-                     lambda m: f"return _mm_extract_epi32(v, {int(m.group(1)) ^ 1});", src, count=4)
-    if n != 4:
-        sys.exit(f"ERRO: esperava reescrever 4 extracts de 32 bits, achei {n}")
     # 128 bits por metades de 64 little-endian (extract/set de 64 sao corretos).
     read128 = """static inline __m128i Ps2FastRead128(const uint8_t *rdram, uint32_t addr)
 {
@@ -71,7 +66,9 @@ def main():
     for d in (SHIM, UNITY, OBJ):
         d.mkdir(parents=True, exist_ok=True)
     write_if_changed(SHIM / "immintrin.h",
-        "#pragma once\n#define SIMDE_ENABLE_NATIVE_ALIASES\n#include <simde/x86/sse4.1.h>\n")
+        "#pragma once\n#define SIMDE_ENABLE_NATIVE_ALIASES\n#include <simde/x86/sse4.1.h>\n"
+        "#undef _mm_extract_epi32\n#define _mm_extract_epi32(v, i) simde_mm_extract_epi32((v), (i) ^ 1)\n"
+        "#undef _mm_cvtsi128_si32\n#define _mm_cvtsi128_si32(v) simde_mm_extract_epi32((v), 1)\n")
     for h in ("mmintrin", "xmmintrin", "emmintrin", "pmmintrin", "tmmintrin", "smmintrin"):
         write_if_changed(SHIM / f"{h}.h", "#include <immintrin.h>\n")
     rewrite_header()
