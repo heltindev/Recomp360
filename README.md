@@ -61,31 +61,61 @@ os `.o` já compilados são reaproveitados (retomada).
 
 No PS2 já sai um **XEX de diagnóstico** do Downhill
 (`4. XEX_GAMES/downhill_diagnostico.xex`, 38.227.968 bytes na geração mais recente
-conferida em 29/12/2026 às 18:02): ele roda no Xenia e executa código recompilado,
+conferida em 29/12/2026 às 18:15): ele roda no Xenia e executa código recompilado,
 mas fica com **tela preta e não inicia o jogo** — sem imagem, sem som e sem
 controle (o runtime ainda não tem vídeo GS/VU1). Não é jogável; é prova de
 execução e ferramenta de depuração (o log mostra até onde o boot chegou).
 O boot já passou do `InitAlarm`/`InitThread`, do `sceSifBindRpc` (resposta
 simulada "conectado", sem IOP real), da inicialização de controle/memory card
-(`scePadInit`/`sceMcInit`, ainda stubs) e da espera da biblioteca de som 989snd
-(respostas RPC simuladas, sem áudio). O `sceCdRead` lê a ISO de verdade
-(`4. XEX_GAMES/disc.iso` é um hardlink da ISO original — não editar esse arquivo)
-e o próprio jogo imprime `Size of file TOC 77544`.
-Bloqueio atual: numa execução o jogo disparou um **assert interno repetidas vezes
-e depois saltou para o endereço inválido `0x65737361`** (letras de texto, sinal de
-memória corrompida); a instrumentação inicial não capturou quem chama o assert.
-A instrumentação foi reforçada em `0. PROGRAMA/x360_runtime.cpp` (dump de
-endereços de código da pilha do jogo no primeiro `assertion` via `write` e log
-`R360: assert chamado` ao entrar no alvo `0x252778`). No log mais recente
-conferido (`4. XEX_GAMES/downhill_diagnostico.xex.xenia.log`, 29/12/2026 18:02)
-não há linha de assert: o boot lê setores do disco, imprime mensagens do jogo
-(`Dialog location 176333`, `controlDataSize: 4915220, sampleTableSize: 49872`) e
-para por orçamento em laço chamando a syscall `0x64` (`a1=3`), com
-`PAROU: laco longo demais (orcamento) 0x01312D01 (ultimo alvo 0x002582A0)` e
-`fim, pc=0x001FF1C0`. Ou seja: **continua com tela preta e não inicia o jogo**;
-o próximo passo é confirmar se o assert/memória corrompida ainda ocorre, registrar
-os endereços de retorno direto da pilha do jogo e corrigir a causa (e o laço da
-syscall `0x64`, se for o bloqueio vigente).
+(`scePadInit`/`sceMcInit`, `scePadPortOpen`/`scePadGetState`/`scePadInfoMode`/
+`scePadRead` conectado ao `XamInputGetState`), da espera da biblioteca de som 989snd (respostas RPC
+simuladas em `sceSifCallRpc` para `0x75C7E0` func 1 e `0x4CAAC0` func 3, sem
+áudio), dos timers do EE (`0x10000000`/`0x10000800`/`0x10001000`/`0x10001800`) e
+da leitura real da ISO via `sceCdRead` e streaming real via
+`sceCdStStart`/`sceCdStRead` (`4. XEX_GAMES/disc.iso` é um hardlink da ISO
+original — não editar esse arquivo), imprimindo `Size of file TOC 77544`,
+`Dialog location 176333` e `controlDataSize: 4915220, sampleTableSize: 49872`.
+Após vencer o laço da syscall `0x64` em `0x001FF1C0` (`sub_001FF050`), o boot
+avançou por `sceGsResetGraph`, `sceGsSetDefDispEnv`/`DrawEnv`/`Clear`,
+`sceGsSyncV` (alternando campo), `sceMpegInit`/`sceMpegCreate`/`AddCallback`/
+`AddStrCallback`, `sceSifInitIopHeap`/`sceSifAllocIopHeap`,
+`sceCdStInit`/`Start`/`Read`, `sceMpegDemuxPssRing` e `scePadRead`. No teste de
+15 s no Xenia (`4. XEX_GAMES/downhill_diagnostico.xex.xenia.log`), **não houve
+`assert` nem salto para `0x65737361`**; o título executa o laço principal/vídeo
+de abertura até atingir o orçamento de `20.000.000` checkpoints em
+`PAROU: laco longo demais (orcamento) 0x01312D01 (ultimo alvo 0x0021DF50)`
+(registrando acessos de E/S não emulados em `0x1000xxxx` e RPCs ainda não
+simulados `0x0075C740`, `0x0075C790`, `0x004C6040`). Ou seja: **o jogo ainda não é jogável (sem rasterizador GS/VU1)**. Uma tela
+real de diagnóstico via `xsdk_gpu`/`xsdk_text` foi adicionada em
+`0. PROGRAMA/x360_runtime.cpp` para exibir PC, passos, checkpoints, estado da
+ISO, mensagens do jogo e últimos stubs: no console real usa `xsdk_present_open`,
+e no Xenia — onde `xsdk_present_open` retorna `STATUS_IO_TIMEOUT` (`0xC00000B5`)
+por causa do registrador `DC_LUT_AUTOFILL` (`0x1928`) não emulado — usa um
+fallback direto via `xsdk_gpu_swap` (`VdSwap`), confirmado no log como
+(`R360: display ok via VdSwap fallback (1280x720, present=C00000B5)`). O
+runtime agora também emula o básico de **DMAC (`VIF1`/ch1, `GIF`/ch2, `D_STAT`)**,
+**`GIF_STAT`/`VIF1_STAT`** e **`INTC_STAT`/`INTC_MASK`** com um parser inicial
+de `GIFtag` (exibido ao vivo na tela de diagnóstico); no log do Xenia os pacotes
+reais do jogo já aparecem com endianness íntegra:
+`DMA ch2 kick mode=1 tadr=0065D900` → `GIFtag addr=0065D910 nloop=22 eop=1 flg=0 nreg=1 r0=E`
+e `DMA ch2 kick mode=1 tadr=0093CA00` → `GIFtag addr=0093CA10 nloop=1 eop=1 flg=0 nreg=1 r0=E`.
+Com `sceGsSetDefDrawEnv`, `sceGsSetDefDrawEnv2` e `sceGsSetDefClear`
+implementados em `0. PROGRAMA/x360_runtime.cpp`, o decodificador `A+D`
+(`gsRegs[256]`) agora lê os 22 qwords reais do pacote `0x0065D910` (8+8+6):
+`FRAME_1`/`FRAME_2` (`0x010A0046`, `fbw=10` → 640 px), `ZBUF_1`/`ZBUF_2`,
+`XYOFFSET_1`/`XYOFFSET_2`, `SCISSOR_1`/`SCISSOR_2` (`640×224`), `PRMODECONT`,
+`COLCLAMP`, `DTHE`, `TEST_1`/`TEST_2`, `PRIM=6` (`SPRITE`), `RGBAQ` (`Q=1.0f`)
+e `XYZF2` (clear). Com a correção de `sceGsSetDefClear(p, ztest, x, y, w, h, ...)`
+e o contorno de diagnóstico em `sceMpegDemuxPssRing` (retornando `size` bytes
+consumidos; **ainda sem decoder MPEG-2/IPU**), o log do Xenia confirma:
+`GS SPRITE (0,0)-(640,224) argb=00000000` e leitura contínua do stream real
+**MPEG-2 PSS (`magic=000001BA`)** em blocos de 64 KB ciclando pelo ring buffer
+de 320 KB (`01E635D0`..`01EA35D0`), onde o scanner real de PSS confirma os
+pacotes contíguos de **vídeo (`E0`, ~4090 bytes)** e **áudio (`BD`, ~4090
+bytes)** alinhados em *packs* de 16 KB (`off=29, 4125, 8221, 12317, 16398,
+20494, 24590, 28686, 32782...`). Os próximos passos são o decoder MPEG-2/IPU
+real e saída de áudio ADS/PCM (`BD`), rasterizador GS (sprites/triângulos +
+texturas), threads do EE, VIF1/VU1 e IOP/SPU2 reais.
 Se faltar a imagem do jogo, o programa avisa o caminho esperado em `1. PS2_GAMES/`.
 
 Também funciona por linha de comando (`--no-color` opcional):
@@ -303,6 +333,39 @@ já executou no PC e no XEX de diagnóstico do Xenia (tela preta, lendo o disco)
 - [ ] Portar o vídeo (GS/VU1) e o restante do runtime PS2 para o Xbox 360 (xsdk):
       EE/VU/GS/IOP/SPU2, gráfico, som e controle. Sem GS/VU1 a tela continua preta;
       essa é a maior parte do trabalho.
+
+### Plano de etapas até o jogo rodar (Downhill, PS2 → Xbox 360)
+
+Resumo do plano registrado em `0. PROGRAMA/docs/PLANO.md` (29/12/2026), do XEX
+de diagnóstico até o jogo rodar de verdade:
+
+1. **Boot/kernel EE:** auditar byteswap 32/64/128 vetorial/gráfico; completar
+   registradores EE `0x1000xxxx` (timers, `INTC`/VBlank p/ `sceGsSyncV`,
+   `DMAC` livre/ocupado); threads/semáforos reais
+   (`CreateThread`/`StartThread`/`WakeupThread`/`SleepThread`/`CreateSema`/
+   `WaitSema`/`SignalSema`).
+2. **Vídeo de abertura:** streaming `sceCdSt*` completo (ring buffer/seek/EOF)
+   e `sceMpeg*` (demux PSS + decoder, ou bypass honesto de diagnóstico antes
+   do decoder MPEG-2/IPU).
+3. **Gráficos DMA → GIF → GS:** parser DMA (GIF ch2/VIF1 ch1, tags
+   `cnt`/`ref`/`next`/`call`/`ret`/`end`), parser GIF
+   (`PACKED`/`REGLIST`/`IMAGE`, registradores GS) e rasterizador GS mínimo no
+   xsdk (sprites 2D/triângulos flat/texturas; depois UV/alpha/scissor/
+   z-buffer/CLUT; `xsdk_present` no console, `xsdk_gpu_swap` no Xenia).
+4. **Geometria VIF1 + VU1:** parser VIF1 (`UNPACK`/`STCYCL`/`STMOD`/`MSCAL`/
+   `MSCNT`/`MPG`/`DIRECT`) e microprogramas VU1 via interpreter ou
+   recompilação estática p/ C++/VMX128, com `XGKICK` p/ o GIF.
+5. **IOP/áudio reais:** substituir os RPCs simulados (`sceSifBindRpc`/
+   `CallRpc`/`CheckStatRpc`, clientes `0x75C7E0`, `0x4CAAC0`, `0x75C740`,
+   `0x75C790`, `0x4C6040`) e SPU2/ADPCM (VAG/streams 989snd) mixando em
+   `xsdk/audio.h`.
+6. **Controle/memory card/otimização:** `scePadRead`/`XamInputGetState`,
+   vibração e desconexão; `sceMc*` em arquivo local; desempenho de
+   byteswap/checkpoints, validação contra o PCSX2 e README a cada etapa.
+
+Recomendação prática: começar pela **Etapa 1.2 + 3.6**, logando/interpretando
+as escritas `DMAC` (`0x10009000`/`0x1000A000`) e `GIF`/`VIF1`
+(`0x10003020`/`0x10003C00`) já presentes no log do Xenia.
 
 ### 3. Programa em geral
 - [ ] Automatizar o ciclo recompilar → build-xex → testar no Xenia num comando só,

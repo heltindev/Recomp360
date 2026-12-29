@@ -119,3 +119,78 @@ reescritos direto para o Xbox 360, sem emular o hardware do PS2 peça por peça.
 Meta realista: cena na tela → menu → pista a 30 fps. Se pista simples ficar
 muito abaixo disso após os passos 4–6, parar o port 360 e ficar com a versão
 PC. Sem garantia de rodar liso; projeto longo.
+
+## Plano de etapas — do XEX de diagnóstico ao jogo rodando (29/12/2026)
+
+Plano passado pelo usuário para sair do XEX de diagnóstico atual
+(`0. PROGRAMA/x360_runtime.cpp`) até o *Downhill Domination* rodar de verdade
+no Xbox 360 / Xenia. Registrado sem apagar as fases/estratégia acima; onde o
+trabalho já avançou (timers, DMAC/GIF básico, controle via `XamInputGetState`,
+streaming `sceCdSt*`), o item correspondente é completar/validar, não refazer.
+
+### Etapa 1 — Estabilizar o boot e o kernel do EE (curto prazo)
+1. **Auditar a ordem de bytes (big-endian × little-endian):** revisar operações
+   de 32/64/128 bits vetoriais/gráficas no script de reescrita
+   (`x360_build.py`, embutido no `Recomp360.cmd`), já que o PS2 é LE e o
+   Xbox 360 é BE.
+2. **Emular o básico de registradores do EE (`0x1000xxxx`):**
+   - Timers (`0x10000000`–`0x10001800`): já têm contador simples; completar
+     modo/compare/overflow.
+   - `INTC` (`0x1000F000`/`0x1000F010`) e interrupção de VBlank (para
+     `sceGsSyncV` e handlers registrados pelo jogo).
+   - `DMAC` (`0x10008000`–`0x1000E010`) com status de canal livre/ocupado
+     para não travar esperando transferência.
+3. **Threads e semáforos do EE:** implementar de verdade `CreateThread`,
+   `StartThread`, `WakeupThread`, `SleepThread`, `CreateSema`, `WaitSema` e
+   `SignalSema` (runtime ainda single-thread, stubs de kernel retornando `0`).
+
+### Etapa 2 — Destravar o fluxo de vídeo de abertura (`sceMpeg*` + `sceCdSt*`)
+4. **Streaming de CD/DVD completo:** `sceCdStStart`/`sceCdStRead` já leem
+   `game:\disc.iso`; validar ring buffer, seek e EOF em `sceCdStRead`.
+5. **Demuxer e decoder `sceMpeg*`:** implementar `sceMpegDemuxPssRing`
+   (separar vídeo MPEG-2 e áudio PSS) e decodificação de frames — ou,
+   inicialmente, um bypass honesto de diagnóstico para testar o jogo além da
+   abertura antes de portar o decoder MPEG-2/IPU.
+
+### Etapa 3 — Pipeline gráfico mínimo: DMA → GIF → GS
+6. **Parser de DMA (`CHCR`, `MADR`, `QWC`, `TADR`)** para os canais **GIF
+   (ch2)** e **VIF1 (ch1)**, seguindo tags DMA (`cnt`, `ref`, `next`, `call`,
+   `ret`, `end`).
+7. **Parser de GIF** (`PACKED`, `REGLIST`, `IMAGE`) extraindo registradores
+   internos do GS (`FRAME`, `ZBUF`, `TEX0`, `PRIM`, `RGBAQ`, `XYZ2`,
+   `BITBLTBUF`, `TRXPOS`, `TRXREG`, `TRXDIR`).
+8. **Rasterizador GS mínimo no `xsdk`:**
+   - Primeiro só **sprites 2D, triângulos flat e upload de texturas**
+     (suficiente para menus, logos e HUD).
+   - Depois **UV/texturas, alpha blending, scissor, z-buffer e CLUT**.
+   - Framebuffer real via `xsdk_gpu` + `xsdk_present` (console) /
+     `xsdk_gpu_swap` (Xenia).
+
+### Etapa 4 — Geometria 3D: VIF1 + VU1
+9. **Parser de VIF1** (`UNPACK`, `STCYCL`, `STMOD`, `MSCAL`, `MSCNT`, `MPG`,
+   `DIRECT`) enviando dados e microprogramas para a VU1.
+10. **Execução de microprogramas VU1:** interpreter (mais simples para
+    validar) ou recompilação estática do `.vutext`/`MPG` para
+    C++/AltiVec/VMX128, gerando comandos `XGKICK` para o parser de GIF.
+
+### Etapa 5 — IOP e áudio reais (`989snd` / SPU2)
+11. **Substituir os RPCs simulados** (`sceSifBindRpc`, `sceSifCallRpc`,
+    `sceSifCheckStatRpc` para `0x75C7E0`, `0x4CAAC0`, `0x75C740`,
+    `0x75C790`, `0x4C6040`).
+12. **Subsistema de áudio (SPU2/ADPCM):** decodificar PS-ADPCM (VAG/streams
+    do 989snd) e misturar os canais na saída `xsdk/audio.h`.
+
+### Etapa 6 — Controle, memory card e otimização
+13. **Controle completo:** refinar `scePadRead` (já conectado ao
+    `XamInputGetState`), pressão de botões/vibração (`XamInputSetState`) e
+    estados de desconexão.
+14. **Memory Card (`sceMc*`):** mapear save virtual para arquivo local no
+    storage do Xbox 360.
+15. **Desempenho e testes:** reduzir sobrecarga de `byteswap`/checkpoints,
+    validar contra o PCSX2 e atualizar o `README.md` a cada etapa comprovada.
+
+**Recomendação prática registrada:** começar pela **Etapa 1.2 + 3.6** — logar e
+interpretar as escritas reais de `DMAC` em `0x10009000`/`0x1000A000` e
+`GIF`/`VIF1` em `0x10003020`/`0x10003C00` que já aparecem no log do Xenia,
+porque isso mostra exatamente os primeiros pacotes que o *Downhill
+Domination* tenta enviar para a tela.
