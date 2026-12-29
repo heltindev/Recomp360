@@ -3,7 +3,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 set "PY=%LOCALAPPDATA%\Python\bin\python.exe"
 if not exist "%PY%" set "PY=python"
-"%PY%" -c "import sys; f=r'%~f0'; sys.argv=[f]+sys.argv[2:]; exec(compile(open(f,encoding='utf-8').read().split(chr(35)+'__PYTHON__',1)[1],f,'exec'),{'__file__':f,'__name__':'__main__'})" -- %*
+"%PY%" -c "import sys; f=r'%~f0'; sys.argv=[f]+sys.argv[2:]; g=globals(); g['__file__']=f; exec(compile(open(f,encoding='utf-8').read().split(chr(35)+'__PYTHON__',1)[1],f,'exec'),g)" -- %*
 if errorlevel 1 pause
 exit /b %errorlevel%
 #__PYTHON__
@@ -13,18 +13,19 @@ exit /b %errorlevel%
 Recomp360 - menu visual / CLI (PlayStation 2 -> C++ -> Xbox 360).
 
 Uso:
-    python recomp360.py                 abre o menu visual
-    python recomp360.py --status        mostra o painel e sai
-    python recomp360.py tools           lista ferramentas/ambiente
-    python recomp360.py import <arq>    importa .iso/.cue/.zip ou ELF para games/<slug>/
-    python recomp360.py analyze <slug>
-    python recomp360.py recompile <slug>
-    python recomp360.py build-runtime <slug>
-    python recomp360.py build-xex <slug>   (PS1: gera output/<slug>/bin/<slug>.xex via xsdk)
-    python recomp360.py run <slug> [--seconds N]
-    python recomp360.py report <slug>
-    python recomp360.py ghidra <slug>
-    python recomp360.py xenia [arquivo.xex] [--seconds N]
+    Recomp360.cmd                 abre o menu visual
+    Recomp360.cmd --status        mostra o painel e sai
+    Recomp360.cmd tools           lista ferramentas/ambiente
+    Recomp360.cmd import <arq>    importa .iso/.cue/.zip ou ELF para games/<slug>/
+    Recomp360.cmd analyze <slug>
+    Recomp360.cmd recompile <slug>
+    Recomp360.cmd build-runtime <slug>
+    Recomp360.cmd build-xex <slug>   (PS1: gera output/<slug>/bin/<slug>.xex via xsdk)
+    Recomp360.cmd run <slug> [--seconds N]
+    Recomp360.cmd report <slug>
+    Recomp360.cmd ghidra <slug>
+    Recomp360.cmd xenia [arquivo.xex] [--seconds N]
+    Recomp360.cmd jogar <slug> [--sem-build]   gera o XEX e abre no Xenia (PS1)
 
 Sem dependencias obrigatorias (stdlib). Capstone/pyelftools sao opcionais.
 """
@@ -67,19 +68,6 @@ PCSX2_EXE = Path(os.environ.get("PCSX2_EXE", r"C:\Users\hhhel.DESKTOP-3QIFGGI\to
 
 VERSION = "0.3.0"
 COLOR = True
-
-TIPS = [
-    "Recompilação não é emulação: o código do jogo vira C++, mas o runtime precisa reproduzir GS, VU1, SPU2 e IOP.",
-    "Cada jogo tem seu perfil em profiles/<slug>.toml — o núcleo não muda.",
-    "A saída do recompilador é C++ literal e determinístico: o mesmo ELF sempre gera o mesmo resultado.",
-    "Discos de PS1 usam PS-X EXE (R3000A). O Recomp360 recompila ELFs de PS2 (MIPS R5900).",
-    "Tudo roda offline e sem IA: o menu só chama ferramentas locais (WSL, Python, Xenia, Ghidra, PCSX2).",
-    "Xbox 360 é big-endian (PowerPC): o runtime final precisa cuidar de swap de memória e ABI Xenon.",
-    "Não prometa compatibilidade universal: o marco real é um jogo executando de forma verificável.",
-    "PS2Recomp é GPL-3.0: mantenha como dependência separada e respeite a licença.",
-    "A ordem recomendada é: importar → analisar ELF → recompilar → runtime PC → (depois) XEX.",
-]
-
 
 # --------------------------------------------------------------------------- #
 # Cores / utilitarios de terminal
@@ -281,6 +269,8 @@ def compute_stage(kind: str | None, platform: str, out: Path) -> str:
     if kind is None:
         return "sem executavel"
     if kind == "ps1-exe" or platform == "ps1":
+        if (out / "bin" / f"{out.name}.xex").exists():
+            return "XEX gerado (PS1)"
         if (out / "runtime.log").exists():
             return "executado no PC (PS1)"
         if (out / "bin" / "ps1_pc_runner").exists():
@@ -307,10 +297,20 @@ def discover_games() -> list[dict]:
     games: list[dict] = []
     if not GAMES_DIR.is_dir():
         return games
-    for gdir in sorted(GAMES_DIR.iterdir(), key=lambda p: p.name.lower()):
-        if not gdir.is_dir() or gdir.name.startswith("."):
-            continue
-        slug = gdir.name
+    slugs = {d.name for d in GAMES_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")}
+    if PROFILES_DIR.is_dir():
+        slugs |= {f.stem for f in PROFILES_DIR.glob("*.toml")}
+
+    loose_by_slug: dict[str, Path] = {}
+    for ext in ("*.iso", "*.cue", "*.zip"):
+        for f in sorted(GAMES_DIR.glob(ext), key=lambda p: p.name.lower()):
+            clean = re.sub(r"[\(\[].*?[\)\]]", " ", f.stem)
+            s = slugify(clean) if clean.strip() else slugify(f.stem)
+            if s not in loose_by_slug:
+                loose_by_slug[s] = f
+
+    for slug in sorted(slugs | set(loose_by_slug), key=str.lower):
+        gdir = GAMES_DIR / slug
         prof = load_profile(slug)
         disc = gdir / "disc"
         elf = None
@@ -322,15 +322,38 @@ def discover_games() -> list[dict]:
                     elf = cand
             if elf is None:
                 elf = ps2disc.find_ps2_elf(disc)
-        kind = ps2disc.detect_kind(elf) if elf else None
+        source_file = loose_by_slug.get(slug)
+        if source_file is None and (gdir / "image").is_dir():
+            cues = sorted((gdir / "image").glob("*.cue"))
+            isos = sorted((gdir / "image").glob("*.iso"), key=lambda p: -p.stat().st_size)
+            zips = sorted((gdir / "image").glob("*.zip"))
+            cands = cues or isos or zips
+            if cands:
+                source_file = cands[0]
+        kind = ps2disc.detect_kind(elf) if elf else prof.get("kind")
         platform = prof.get("platform") or {"ps2-elf": "ps2", "ps1-exe": "ps1"}.get(kind, "?")
+        if platform == "?" and source_file and source_file.suffix.lower() == ".iso":
+            meta = ps2disc.inspect_iso(source_file)
+            if meta.get("valid") and meta.get("system_id") == "PLAYSTATION":
+                platform = "ps2"
         out = OUTPUT_DIR / slug
+        if elf:
+            stage = compute_stage(kind, platform, out)
+        elif source_file is not None:
+            stage = "imagem pronta (falta extrair)"
+        else:
+            stage = "sem imagem em games/"
+        raw_name = prof.get("name") or (
+            re.sub(r"[\(\[].*?[\)\]]", " ", source_file.stem).strip(" -_")
+            if source_file else gdir.name.replace("_", " ").title()
+        )
         games.append({
             "slug": slug,
-            "name": prof.get("name") or gdir.name.replace("_", " ").title(),
+            "name": raw_name or slug,
             "platform": platform, "kind": kind, "elf": elf, "dir": gdir,
             "disc": disc, "out": out, "profile": prof,
-            "stage": compute_stage(kind, platform, out),
+            "source_file": source_file,
+            "stage": stage,
             "runtime_bin": (
                 (out / "bin" / "ps1_pc_runner").exists()
                 if kind == "ps1-exe" or platform == "ps1"
@@ -363,131 +386,27 @@ def dir_stats(path: Path) -> dict:
 # --------------------------------------------------------------------------- #
 # Banner / painel
 # --------------------------------------------------------------------------- #
-_BIG_LETTERS = {
-    "R": ["██████╗ ", "██╔══██╗", "██████╔╝", "██╔══██╗", "██║  ██║", "╚═╝  ╚═╝"],
-    "E": ["███████╗", "██╔════╝", "█████╗  ", "██╔══╝  ", "███████╗", "╚══════╝"],
-    "C": [" ██████╗", "██╔════╝", "██║     ", "██║     ", "╚██████╗", " ╚═════╝"],
-    "O": [" ██████╗ ", "██╔═══██╗", "██║   ██║", "██║   ██║", "╚██████╔╝", " ╚═════╝ "],
-    "M": ["███╗   ███╗", "████╗ ████║", "██╔████╔██║", "██║╚██╔╝██║", "██║ ╚═╝ ██║", "╚═╝     ╚═╝"],
-    "P": ["██████╗ ", "██╔══██╗", "██████╔╝", "██╔═══╝ ", "██║     ", "╚═╝     "],
-    "3": ["██████╗ ", "╚════██╗", " █████╔╝", " ╚═══██╗", "██████╔╝", "╚═════╝ "],
-    "6": [" ██████╗ ", "██╔════╝ ", "██████╗  ", "██╔══██╗ ", "╚██████╔╝", " ╚═════╝ "],
-    "0": [" ██████╗ ", "██╔═████╗", "██║██╔██║", "████╔╝██║", "╚██████╔╝", " ╚═════╝ "],
-}
-
-
-def banner_lines(width: int) -> list[str]:
-    word = "RECOMP360"
-    rows = [""] * 6
-    for ch in word:
-        letter = _BIG_LETTERS[ch]
-        for i in range(6):
-            rows[i] += letter[i] + " "
-    if max(vlen(r) for r in rows) + 4 > width:
-        return [paint("  ▄▄▄  RECOMP360  ▄▄▄", Col.BOLD + Col.CYAN),
-                paint("  PlayStation 2 → C++ → Xbox 360", Col.CYAN)]
-    shades = [Col.CYAN, Col.CYAN, Col.BLUE, Col.BLUE, Col.MAGENTA, Col.MAGENTA]
-    return [paint("  " + r.rstrip(), Col.BOLD + shades[i]) for i, r in enumerate(rows)]
-
-
-def render_dashboard(games: list[dict], active: int, probe: dict, tip_index: int = 0) -> str:
-    width = terminal_width()
-    out: list[str] = [""]
-    out += banner_lines(width)
-    out.append("  " + paint("recompilador estático PS2 → Xbox 360", Col.BOLD + Col.WHITE)
-               + paint("  ·  ", Col.GRAY) + paint(f"v{VERSION}", Col.GRAY)
-               + paint("  ·  ", Col.GRAY) + paint(datetime.now().strftime("%d/%m/%Y %H:%M"), Col.GRAY))
-    out.append("")
-
-    def dot(ok: bool, label: str, pending=False) -> str:
-        if ok:
-            return paint("● ", Col.GREEN) + label
-        if pending:
-            return paint("● ", Col.YELLOW) + label
-        return paint("● ", Col.RED) + paint(label, Col.GRAY)
-
-    env = [
-        dot(probe.get("wsl", False), "WSL"),
-        dot(probe.get("analyzer", False), "PS2Recomp"),
-        dot(probe.get("runner", False), "Runtime PC",
-            pending=probe.get("runtime_configured", False) and not probe.get("runner", False)),
-        dot(probe.get("xsdk_hello", False), "xsdk"),
-        dot(XENIA_EXE.exists(), "Xenia"),
-        dot(ghidra_export.available()["headless_ok"], "Ghidra"),
-    ]
-    out.append("  " + paint("AMBIENTE  ", Col.BOLD + Col.GRAY) + "   ".join(env))
-    out.append("")
-    out.append(header("JOGOS EM games/", width))
-
+def render_dashboard(games: list[dict], active: int, probe: dict) -> str:
+    out = ["", "  " + paint("RECOMP360", Col.BOLD + Col.CYAN) + paint(f"  v{VERSION}", Col.GRAY), ""]
     if not games:
-        out.append("  (nenhum jogo ainda — use [2] Importar jogo: .iso, .cue ou .zip)")
-    else:
-        name_w = max(22, width - 2 - 4 - 6 - 27 - 14 - 6)
-        head = (pad("   #", 4) + " " + pad("Jogo", name_w) + " " + pad("Tipo", 6) + " "
-                + pad("Etapa", 27) + " " + "Executável")
-        out.append("  " + paint(head, Col.GRAY))
-        out.append("  " + paint("─" * (width - 2), Col.GRAY))
-        for i, g in enumerate(games):
-            sel = i == active
-            marker = paint(" ▶ ", Col.GREEN + Col.BOLD) if sel else "   "
-            num = paint(str(i + 1), Col.BOLD) if sel else str(i + 1)
-            name = trunc(g["name"], name_w)
-            if sel:
-                name = paint(pad(name, name_w), Col.BOLD + Col.WHITE)
-            else:
-                name = pad(name, name_w)
-            if g["platform"] == "ps2":
-                plat = paint("PS2", Col.GREEN)
-            elif g["platform"] == "ps1":
-                plat = paint("PS1", Col.CYAN)
-            else:
-                plat = paint("?", Col.YELLOW)
-            stage = g["stage"]
-            if stage in ("executado no PC", "runtime PC pronto", "recompilado", "analisado (PS1)", "recompilado (PS1)", "runtime PC pronto (PS1)", "executado no PC (PS1)"):
-                stage_col = paint(pad(stage, 27), Col.GREEN)
-            elif stage == "sem executavel":
-                stage_col = paint(pad(stage, 27), Col.RED)
-            else:
-                stage_col = paint(pad(stage, 27), Col.YELLOW)
-            exe = g["elf"].name if g["elf"] else "—"
-            out.append("  " + marker + " " + pad(num, 2) + " " + name + " " + pad(plat, 6)
-                       + " " + stage_col + " " + exe)
+        out.append("  Nenhum jogo ainda. Aperte 2 para adicionar.")
+    for i, g in enumerate(games):
+        mark = paint("▶", Col.GREEN + Col.BOLD) if i == active else " "
+        plat = {"ps1": "PS1", "ps2": "PS2"}.get(g["platform"], "?")
+        out.append(f"  {mark} {i + 1}. {g['name']}  " + paint(f"({plat} · {g['stage'].replace(' (PS1)', '')})", Col.GRAY))
+    missing = [label for label, ok in (
+        ("WSL", probe.get("wsl", False)),
+        ("PS2Recomp", probe.get("analyzer", False)),
+        ("Xenia", XENIA_EXE.exists()),
+    ) if not ok]
+    if missing:
+        out.append("")
+        out.append("  " + paint("Não encontrado: " + ", ".join(missing), Col.YELLOW))
     out.append("")
-
-    if games:
-        g = games[active]
-        if g["platform"] == "ps1":
-            if g["stage"] == "analisado (PS1)":
-                out.append("  " + paint("Pipeline PS1 (R3000A): análise concluída — use [7] Relatório para ver detalhes.", Col.CYAN))
-            else:
-                out.append("  " + paint("Pipeline PS1 (R3000A / PS-X EXE): use [3] Analisar executável para desmontar e mapear funções.", Col.CYAN))
-            out.append("")
-        elif g["runtime_bin"] and g["stage"] != "executado no PC":
-            out.append("  " + paint("Runtime PC compilado para este jogo: use [6] Rodar no PC (WSLg).", Col.GREEN))
-            out.append("")
-
-    tip = TIPS[tip_index % len(TIPS)]
-    out.append("  " + paint("DICA  ", Col.BOLD + Col.YELLOW) + paint(tip, Col.YELLOW))
-    out.append("")
-    out.append(paint("  ┌─ MENU " + "─" * max(0, width - 11) + "┐", Col.CYAN))
-    menu = [
-        ("1", "Selecionar jogo"), ("2", "Importar jogo (.iso/.cue/.zip/ELF)"),
-        ("3", "Analisar executável (PS1/PS2)"), ("4", "Recompilar (MIPS → C++)"),
-        ("5", "Compilar runtime PC"), ("6", "Rodar no PC (WSLg)"),
-        ("7", "Relatório de compatibilidade"), ("8", "Ferramentas e licenças"),
-        ("9", "Testar XEX de exemplo no Xenia"), ("g", "Exportar funções via Ghidra (CSV)"),
-        ("o", "Abrir pasta do jogo"), ("d", "Próxima dica"), ("0", "Sair"),
-    ]
-    col_w = (width - 6) // 2
-    for i in range(0, len(menu), 2):
-        left = menu[i]
-        right = menu[i + 1] if i + 1 < len(menu) else None
-        def item(m):
-            key, label = m
-            return paint(f"[{key}]", Col.BOLD + Col.GREEN) + " " + label
-        line = "  " + pad(item(left), col_w) + " " + (item(right) if right else "")
-        out.append(paint("  │ ", Col.CYAN) + pad(line, width - 6) + paint(" │", Col.CYAN))
-    out.append(paint("  └" + "─" * (width - 2) + "┘", Col.CYAN))
+    for key, label in (("1", "Jogar  (PS1 abre no Xenia, PS2 testa no PC)"),
+                       ("2", "Adicionar jogo"), ("3", "Trocar jogo"),
+                       ("4", "Ver relatório"), ("5", "Avançado"), ("0", "Sair")):
+        out.append("  " + paint(f"[{key}]", Col.BOLD + Col.GREEN) + " " + label)
     return "\n".join(out)
 
 
@@ -629,7 +548,10 @@ def print_report(game: dict) -> str:
         out.append("")
         ps1_path = game["out"] / "ps1_analysis.json"
         if not ps1_path.exists():
-            out.append("  Análise R3000A ainda não executada — use [3] Analisar executável.")
+            out.append("  Análise R3000A ainda não executada — use Avançado [1] Analisar.")
+            xex = game["out"] / "bin" / f"{game['slug']}.xex"
+            out.append("  " + pad("XEX (Xbox 360)", 26) + " "
+                       + ("gerado" if xex.exists() else "não gerado — use [1] Jogar (build-xex implementado)"))
             return "\n".join(out)
         a1 = json.loads(ps1_path.read_text(encoding="utf-8"))
         h = a1.get("header", {})
@@ -645,9 +567,9 @@ def print_report(game: dict) -> str:
             ("R3000A (detalhes)", f"delayed branches {st.get('delay_slots', 0)}, delayed loads {st.get('load_delays', 0)}, "
                                   f"GTE {st.get('gte', 0)}, COP0 {st.get('cop0', 0)}, syscall {st.get('syscalls', 0)}"),
             ("Recompilação R3000A→C++", _ps1_recomp_status(game["out"])),
-            ("Runner diagnóstico PC", paint("compilado", Col.GREEN) if (game["out"] / "bin" / "ps1_pc_runner").exists() else "não compilado — opção [5]"),
-            ("Execução no PC (boot)", "há log (runtime.log) — opção [6]" if (game["out"] / "runtime.log").exists() else "não executado — opção [6]"),
-            ("XEX (Xbox 360)", "não implementado ainda"),
+            ("Runner diagnóstico PC", paint("compilado", Col.GREEN) if (game["out"] / "bin" / "ps1_pc_runner").exists() else "não compilado — Avançado [3]"),
+            ("Execução no PC (boot)", "há log (runtime.log) — Avançado [4]" if (game["out"] / "runtime.log").exists() else "não executado — Avançado [4]"),
+            ("XEX (Xbox 360)", "gerado" if (game["out"] / "bin" / f"{game['slug']}.xex").exists() else "não gerado — use Jogar"),
         ]
         for label, value in rows_ps1:
             out.append("  " + pad(label, 26) + " " + value)
@@ -659,7 +581,7 @@ def print_report(game: dict) -> str:
         out.append("  " + paint("Resultado: NÃO SUPORTADO", Col.BOLD + Col.RED))
         out.append("  Executável não reconhecido (não é ELF de PS2 nem PS-X EXE).")
         out.append("")
-        out.append("  Use [2] Importar jogo com um .iso/.cue de PS1 ou PS2.")
+        out.append("  Use [2] Adicionar jogo com um .iso/.cue de PS1 ou PS2.")
         return "\n".join(out)
 
     out.append("  " + paint("Executável PS2 (ELF MIPS R5900) detectado.", Col.GREEN))
@@ -670,14 +592,14 @@ def print_report(game: dict) -> str:
     r = parse_recomp_log(game["out"] / "recomp.log")
     rows.append(("Extração / disco", f"{stats['files']} arquivos ({human_size(stats['bytes'])})"))
     if a is None:
-        rows.append(("Análise ELF (PS2Recomp)", "não executada — opção [3]"))
+        rows.append(("Análise ELF (PS2Recomp)", "não executada — Avançado [1]"))
     elif a["failed"]:
         rows.append(("Análise ELF (PS2Recomp)", paint("falhou (ver analyzer.log)", Col.RED)))
     else:
         rows.append(("Análise ELF (PS2Recomp)", paint("ok", Col.GREEN)
                      + f"  ({a['stubs']} stubs SCE; {a['no_handler']} sem handler no runtime; {a['jump_tables']} jump tables)"))
     if r is None:
-        rows.append(("Recompilação MIPS → C++", "não executada — opção [4]"))
+        rows.append(("Recompilação MIPS → C++", "não executada — Avançado [2]"))
     else:
         disc_n = r.get("discovered") or 0
         rec_n = r.get("recompiled") or 0
@@ -689,9 +611,9 @@ def print_report(game: dict) -> str:
     if game["runtime_bin"]:
         rows.append(("Runtime PC (EE/memória)", paint("binário compilado", Col.GREEN)))
     else:
-        rows.append(("Runtime PC (EE/memória)", "não compilado para este jogo — opção [5]"))
+        rows.append(("Runtime PC (EE/memória)", "não compilado para este jogo — Avançado [3]"))
     if (game["out"] / "runtime.log").exists():
-        rows.append(("Execução no PC", "há log de execução — opção [6] roda de novo"))
+        rows.append(("Execução no PC", "há log de execução — Avançado [4] roda de novo"))
     rows.append(("Gráficos GS", "runtime básico do PS2Recomp; não validado neste jogo"))
     rows.append(("VU1 / SPU2 / IOP", "não validado / pendente"))
     if (game["out"] / "functions.csv").exists():
@@ -817,9 +739,9 @@ def action_import():
     if res.get("irx_count"):
         print(f"  Módulos   : {res['irx_count']} arquivo(s) .irx (IOP)")
     if res["platform"] == "ps1":
-        print(paint("  PS-X EXE (PlayStation 1, R3000A) detectado — use [3] Analisar executável (pipeline PS1).", Col.CYAN))
+        print(paint("  PS-X EXE (PlayStation 1, R3000A) detectado — use Avançado [1] Analisar (pipeline PS1).", Col.CYAN))
     elif res["platform"] == "ps2":
-        print(paint("  ELF de PS2 detectado — agora use [3] Analisar executável (pipeline PS2).", Col.GREEN))
+        print(paint("  ELF de PS2 detectado — agora use Avançado [1] Analisar (pipeline PS2).", Col.GREEN))
     else:
         print(paint("  Executável não reconhecido.", Col.YELLOW))
     pause()
@@ -871,7 +793,7 @@ def action_analyze(game: dict):
 def _ps1_recomp_status(out: Path) -> str:
     rep = out / "recomp" / "recomp_report.json"
     if not rep.exists():
-        return "não executada — opção [4]"
+        return "não executada — Avançado [2]"
     try:
         r = json.loads(rep.read_text(encoding="utf-8"))
     except Exception:
@@ -1028,6 +950,67 @@ def action_xenia(games: list[dict], default_xex: Path | None = None):
     pause()
 
 
+def open_in_xenia(xex: Path) -> Path:
+    """Abre o XEX no Xenia e deixa a janela aberta. Devolve o caminho do log."""
+    xex = Path(xex).resolve()
+    if not XENIA_EXE.exists():
+        raise FileNotFoundError(
+            f"Xenia Canary não encontrado em {XENIA_EXE} "
+            "(defina a variável XENIA_CANARY com o caminho do xenia_canary.exe)")
+    log_path = xex.with_suffix(xex.suffix + ".xenia.log")
+    # processo separado: o Xenia continua aberto mesmo fechando este terminal
+    flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
+             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    with open(log_path, "wb") as logf:
+        proc = subprocess.Popen([str(XENIA_EXE), str(xex)], cwd=str(XENIA_EXE.parent),
+                                stdin=subprocess.DEVNULL, stdout=logf,
+                                stderr=subprocess.STDOUT, creationflags=flags)
+    time.sleep(3)
+    if proc.poll() is not None:
+        raise RuntimeError(f"o Xenia fechou logo ao abrir (código {proc.returncode}); veja {log_path}")
+    return log_path
+
+
+def play_game(slug: str, game: dict | None = None, build: bool = True) -> bool:
+    """Recompila, gera o XEX e abre no Xenia. Sem o disco, abre o XEX já existente."""
+    xex = OUTPUT_DIR / slug / "bin" / f"{slug}.xex"
+    if game and game["platform"] == "ps2":
+        print("  Este jogo é de PS2 e ainda não gera XEX. Selecione um jogo de PS1.")
+        return False
+    if build and game and game["elf"] and game["platform"] == "ps1":
+        print("  [1/3] Recompilando R3000A → C++...")
+        res = engine_router.recompile_ps1(game["elf"], game["out"])
+        if not res.get("valid") or not res.get("compile_ok"):
+            print(paint(f"  ✘ Recompilação falhou: {res.get('error') or res.get('compile_output', '')}", Col.RED))
+            return False
+        print("  [2/3] Gerando o XEX com o xsdk...")
+        ok, output, built = engine_router.build_xex_ps1(game["elf"], game["out"], slug)
+        print_block(output, "    ", max_lines=14)
+        if not ok:
+            print(paint("  ✘ Falhou ao gerar o XEX.", Col.RED))
+            return False
+        xex = Path(built)
+    elif not xex.exists():
+        print("  Falta a imagem do jogo para gerar o XEX.")
+        prof = (game or {}).get("profile") or {}
+        img = prof.get("image") or "image/<imagem do jogo>.iso"
+        print(f"  Coloque o disco em games/{slug}/{img}")
+        print("  ou use [2] Adicionar jogo e aponte para o .iso/.cue/.zip dele.")
+        return False
+    elif build:
+        print(paint("  Disco do jogo não encontrado: abrindo o XEX já gerado (pode estar desatualizado).", Col.YELLOW))
+    print(f"  [3/3] Abrindo {xex.name} no Xenia Canary...")
+    try:
+        log_path = open_in_xenia(xex)
+    except (OSError, RuntimeError) as exc:
+        print(paint(f"  ✘ {exc}", Col.RED))
+        return False
+    print(paint("  ✔ Xenia aberto.", Col.GREEN))
+    print(f"    Log: {log_path}")
+    print("    Aviso: o PS1 ainda não tem GPU emulada, então a tela do jogo não aparece.")
+    return True
+
+
 def action_ghidra(game: dict):
     if game["kind"] != "ps2-elf":
         print("  Ghidra R5900 espera um ELF de PS2 (este jogo é PS1 ou não tem executável).")
@@ -1044,89 +1027,229 @@ def action_ghidra(game: dict):
     pause()
 
 
-def interactive():
-    global INTERACTIVE
-    INTERACTIVE = True
-    games = discover_games()
-    active = 0
-    for i, g in enumerate(games):
-        if g["platform"] == "ps2":
-            active = i
-            break
-    tip_index = datetime.now().toordinal()
-    probe_cache = {"t": 0.0, "v": None}
+def run_ps2(game: dict) -> bool:
+    """Faz só as etapas que faltam (analisar, recompilar, compilar) e roda no PC."""
+    slug, out = game["slug"], game["out"]
+    out.mkdir(parents=True, exist_ok=True)
 
-    def get_probe(force=False):
-        now = time.time()
-        if force or probe_cache["v"] is None or now - probe_cache["t"] > 20:
-            probe_cache["v"] = ps2recomp.probe()
-            probe_cache["t"] = now
-        return probe_cache["v"]
+    def fail(step: str, output: str) -> bool:
+        print_block(output, "    ", max_lines=14)
+        print(paint(f"  ✘ Parou em: {step}", Col.RED))
+        return False
 
-    while True:
-        clear_screen()
-        print(render_dashboard(games, active, get_probe(), tip_index))
+    analysis = parse_analyzer_log(out / "analyzer.log")
+    if not (out / "config.toml").exists() or not analysis or analysis["failed"]:
+        print("  [1/4] Analisando...")
+        ok, output = ps2recomp.analyze(slug, game["elf"], out)
+        if not ok:
+            return fail("análise", output)
+    if not parse_recomp_log(out / "recomp.log"):
+        print("  [2/4] Recompilando...")
+        ok, output = ps2recomp.recompile(slug, out)
+        if not ok:
+            return fail("recompilação", output)
+    if not game["runtime_bin"]:
+        print("  [3/4] Compilando o runtime (pode levar vários minutos)...")
+        ok, output = ps2recomp.build_runtime(slug, out)
+        if not ok:
+            return fail("compilação do runtime", output)
+    print("  [4/4] Rodando no PC por 20 s...")
+    rc, output = ps2recomp.run_runner(slug, game["elf"], out, seconds=20)
+    print_block(output, "    ", max_lines=24)
+    print(f"  Log: {out / 'runtime.log'}")
+    return True
+
+
+def show_progress(phase: str, pct: int, detail: str = ""):
+    """Exibe uma barra de progresso limpa no terminal."""
+    pct = max(0, min(100, int(pct)))
+    width = 24
+    filled = (width * pct) // 100
+    bar = paint("█" * filled, Col.GREEN) + paint("░" * (width - filled), Col.GRAY)
+    msg = f"  {phase:<20} [{bar}] {pct:3d}%  {detail}"
+    end = "\n" if pct >= 100 else "\r"
+    sys.stdout.write(pad(msg, max(78, terminal_width() - 2)) + end)
+    sys.stdout.flush()
+
+
+def _ensure_extracted(game: dict) -> dict:
+    """Se o jogo ainda for uma imagem solta/não extraída, move/importa sem duplicar."""
+    if game.get("elf"):
+        return game
+    src = game.get("source_file")
+    if not src or not Path(src).exists():
+        return game
+    src = Path(src)
+    slug = game["slug"]
+    img_dir = GAMES_DIR / slug / "image"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    if src.parent.resolve() == GAMES_DIR.resolve():
+        dst = img_dir / src.name
+        if not dst.exists():
+            shutil.move(str(src), str(dst))
+        src = dst
+    import_game(src, slug)
+    refreshed = discover_games()
+    return next((g for g in refreshed if g["slug"] == slug), game)
+
+
+def action_play(game: dict):
+    if not game["elf"] and not game.get("source_file"):
+        prof = game.get("profile") or {}
+        img = prof.get("image") or "image/<imagem do jogo>.iso"
+        print("  Falta a imagem deste jogo em games/.")
+        print(f"  Coloque o disco em games/{game['slug']}/{img}")
+        print("  ou use [2] Adicionar jogo e aponte para o .iso/.cue/.zip dele.")
+        pause(); return
+
+    # Fase 1: Engenharia reversa
+    show_progress("Engenharia reversa", 15, "extraindo disco e arquivos...")
+    game = _ensure_extracted(game)
+    if not game.get("elf"):
+        show_progress("Engenharia reversa", 100, "executável não encontrado")
+        print(paint("  ✘ Nenhum executável PS1/PS2 encontrado na imagem.", Col.RED))
+        pause(); return
+
+    show_progress("Engenharia reversa", 50, f"executável {game['elf'].name}")
+    engine = engine_router.classify_game(game)["engine"]
+    game["out"].mkdir(parents=True, exist_ok=True)
+    if engine == "ps1":
+        show_progress("Engenharia reversa", 80, "analisando MIPS R3000A e CFG...")
+        info = engine_router.analyze_ps1(game["elf"], game["out"])
+        if not info.get("valid"):
+            show_progress("Engenharia reversa", 100, "falhou")
+            print(paint(f"  ✘ Falha na análise PS1: {info.get('error', '')}", Col.RED))
+            pause(); return
+        show_progress("Engenharia reversa", 100,
+                      f"{info.get('functions_discovered', 0)} funções, {info.get('reachable_instructions', 0)} instruções")
+    elif engine == "ps2":
+        show_progress("Engenharia reversa", 75, "analisando ELF MIPS R5900 (PS2Recomp)...")
+        analysis = parse_analyzer_log(game["out"] / "analyzer.log")
+        if not (game["out"] / "config.toml").exists() or not analysis or analysis["failed"]:
+            ok, output = ps2recomp.analyze(game["slug"], game["elf"], game["out"])
+            if not ok:
+                show_progress("Engenharia reversa", 100, "falhou")
+                print_block(output, "    ", max_lines=14)
+                pause(); return
+            analysis = parse_analyzer_log(game["out"] / "analyzer.log")
+        stubs = analysis["stubs"] if analysis else 0
+        show_progress("Engenharia reversa", 100, f"{stubs} stubs SCE detectados")
+    else:
+        show_progress("Engenharia reversa", 100, "formato desconhecido")
+        print("  Este jogo não tem um executável PS1/PS2 reconhecido.")
+        pause(); return
+
+    # Fase 2: Recompilação para XEX / execução
+    if engine == "ps1":
+        show_progress("Recompilando -> XEX", 30, "MIPS R3000A -> C++...")
+        res = engine_router.recompile_ps1(game["elf"], game["out"])
+        if not res.get("valid") or not res.get("compile_ok"):
+            show_progress("Recompilando -> XEX", 100, "falhou")
+            print(paint(f"  ✘ Recompilação falhou: {res.get('error') or res.get('compile_output', '')}", Col.RED))
+            pause(); return
+        show_progress("Recompilando -> XEX", 75, "compilando XEX (xsdk)...")
+        ok, output, built = engine_router.build_xex_ps1(game["elf"], game["out"], game["slug"])
+        if not ok:
+            show_progress("Recompilando -> XEX", 100, "falhou ao gerar XEX")
+            print_block(output, "    ", max_lines=14)
+            pause(); return
+        show_progress("Recompilando -> XEX", 92, f"abrindo {Path(built).name} no Xenia...")
         try:
-            choice = input("\n  " + paint("▸ Escolha: ", Col.BOLD + Col.GREEN)).strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return
+            log_path = open_in_xenia(Path(built))
+            show_progress("Recompilando -> XEX", 100, f"XEX rodando no Xenia ({Path(built).name})")
+            print(f"    Log: {log_path}")
+        except (OSError, RuntimeError) as exc:
+            show_progress("Recompilando -> XEX", 100, "XEX gerado (erro ao abrir Xenia)")
+            print(paint(f"  ✘ {exc}", Col.RED))
+    elif engine == "ps2":
+        show_progress("Recompilando -> XEX", 35, "MIPS R5900 -> C++ (PS2Recomp)...")
+        if not parse_recomp_log(game["out"] / "recomp.log"):
+            ok, output = ps2recomp.recompile(game["slug"], game["out"])
+            if not ok:
+                show_progress("Recompilando -> XEX", 100, "falhou na recompilação")
+                print_block(output, "    ", max_lines=14)
+                pause(); return
+        show_progress("Recompilando -> XEX", 70, "compilando runtime PC (WSL)...")
+        if not game["runtime_bin"]:
+            ok, output = ps2recomp.build_runtime(game["slug"], game["out"])
+            if not ok:
+                show_progress("Recompilando -> XEX", 100, "falhou ao compilar runtime")
+                print_block(output, "    ", max_lines=14)
+                pause(); return
+        show_progress("Recompilando -> XEX", 90, "testando runtime no PC (20 s)...")
+        rc, output = ps2recomp.run_runner(game["slug"], game["elf"], game["out"], seconds=20)
+        show_progress("Recompilando -> XEX", 100, "C++ recompilado e testado no PC (XEX PS2 pendente)")
+        print_block(output, "    ", max_lines=18)
+        print(f"    Log: {game['out'] / 'runtime.log'}")
+    pause()
 
-        if choice == "0":
-            print("  Até mais!")
-            return
-        if choice not in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "g", "o", "d"):
-            continue
-        if choice == "d":
-            tip_index += 1
-            continue
-        if choice == "8":
-            clear_screen()
-            print(render_tools(get_probe(force=True)))
-            pause(); continue
-        if choice == "2":
-            clear_screen()
-            print(header("IMPORTAR JOGO"))
-            print("  Aceita .iso, .cue (com .bin), .zip ou ELF avulso (ex.: SCUS_971.77 / *.elf).")
-            print("  A imagem vai para games/<slug>/image e os arquivos para games/<slug>/disc.\n")
-            action_import()
-            games = discover_games()
-            continue
-        if choice == "1":
-            clear_screen()
-            active = action_select(games, active)
-            continue
-        if not games:
-            print("  Nenhum jogo ainda — use [2] Importar jogo.")
-            pause(); continue
-        game = games[active]
-        clear_screen()
-        if choice == "3":
-            print(header(f"ANALISAR ELF — {game['name']}"))
-            action_analyze(game)
-        elif choice == "4":
-            print(header(f"RECOMPILAR — {game['name']}"))
-            action_recompile(game)
-        elif choice == "5":
-            print(header(f"COMPILAR RUNTIME PC — {game['name']}"))
-            action_build_runtime(game)
-        elif choice == "6":
-            print(header(f"RODAR NO PC — {game['name']}"))
-            action_run(game)
-        elif choice == "7":
-            print(print_report(game))
+
+def action_advanced(game: dict | None, games: list[dict], probe: dict):
+    print(header("AVANÇADO"))
+    for key, label in (("1", "Analisar"), ("2", "Recompilar"), ("3", "Compilar runtime PC"),
+                       ("4", "Rodar no PC"), ("5", "Testar um XEX no Xenia"),
+                       ("6", "Exportar funções (Ghidra)"), ("7", "Abrir pasta do jogo"),
+                       ("8", "Ferramentas e licenças"), ("0", "Voltar")):
+        print("  " + paint(f"[{key}]", Col.BOLD + Col.GREEN) + " " + label)
+    choice = input("\n  ▸ Escolha: ").strip()
+    if choice == "5":
+        action_xenia(games)
+    elif choice == "8":
+        print(render_tools(probe))
+        pause()
+    elif choice in ("1", "2", "3", "4", "6", "7"):
+        if not game:
+            print("  Adicione um jogo primeiro.")
             pause()
-        elif choice == "9":
-            print(header("TESTAR XEX NO XENIA"))
-            action_xenia(games)
-        elif choice == "g":
-            print(header(f"EXPORTAR FUNÇÕES (GHIDRA) — {game['name']}"))
-            action_ghidra(game)
-        elif choice == "o":
+        elif choice == "7":
             try:
                 os.startfile(str(game["dir"]))  # type: ignore[attr-defined]
             except Exception:
                 print(f"  pasta: {game['dir']}")
+                pause()
+        else:
+            {"1": action_analyze, "2": action_recompile, "3": action_build_runtime,
+             "4": action_run, "6": action_ghidra}[choice](game)
+
+
+def interactive():
+    global INTERACTIVE
+    INTERACTIVE = True
+    games = discover_games()
+    active = next((i for i, g in enumerate(games) if g["platform"] == "ps2"), 0)
+    probe = ps2recomp.probe()
+
+    while True:
+        clear_screen()
+        print(render_dashboard(games, active, probe))
+        try:
+            choice = input("\n  " + paint("▸ Escolha: ", Col.BOLD + Col.GREEN)).strip().lower()
+            if choice == "0":
+                return
+            if choice not in ("1", "2", "3", "4", "5"):
+                continue
+            game = games[active] if games else None
+            clear_screen()
+            if choice == "2":
+                print(header("ADICIONAR JOGO"))
+                action_import()
+            elif choice == "5":
+                action_advanced(game, games, probe)
+            elif not game:
+                print("  Adicione um jogo primeiro (opção 2).")
+                pause()
+            elif choice == "1":
+                print(header(f"JOGAR — {game['name']}"))
+                action_play(game)
+            elif choice == "4":
+                print(print_report(game))
+                pause()
+            else:
+                print(render_dashboard(games, active, probe).split("[1]")[0])
+                active = action_select(games, active)
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
         games = discover_games()
         if active >= len(games):
             active = 0
@@ -1243,7 +1366,7 @@ def main(argv=None) -> int:
             if g["platform"] == "ps2":
                 active = i
                 break
-        print(render_dashboard(games, active, probe, datetime.now().toordinal()))
+        print(render_dashboard(games, active, probe))
         return 0
     if cmd == "tools":
         print(render_tools(ps2recomp.probe()))
@@ -1268,7 +1391,7 @@ def main(argv=None) -> int:
         return _run_embedded(name, args[2:])
     if cmd == "import":
         if len(args) < 2:
-            print("uso: python recomp360.py import <arquivo.iso|.cue|.zip|elf> [slug]")
+            print("uso: Recomp360.cmd import <arquivo.iso|.cue|.zip|elf> [slug]")
             return 2
         src = Path(args[1])
         slug = slugify(args[2]) if len(args) >= 3 else slugify(src.stem)
@@ -1279,9 +1402,16 @@ def main(argv=None) -> int:
         return 0
 
     games = discover_games()
+    if cmd in ("jogar", "play"):
+        rest = [a for a in args[1:] if a != "--sem-build"]
+        if not rest:
+            print(f"uso: Recomp360.cmd {cmd} <slug> [--sem-build]")
+            return 2
+        game = next((g for g in games if g["slug"] == rest[0]), None)
+        return 0 if play_game(rest[0], game, build="--sem-build" not in args) else 1
     if cmd in ("analyze", "recompile", "build-runtime", "build-xex", "run", "report", "ghidra"):
         if len(args) < 2:
-            print(f"uso: python recomp360.py {cmd} <slug>")
+            print(f"uso: Recomp360.cmd {cmd} <slug>")
             return 2
         game = find_game(games, args[1])
         if cmd == "report":
@@ -1301,7 +1431,7 @@ def main(argv=None) -> int:
             print_block(output, "    ", max_lines=30)
             if ok:
                 print(paint(f"\n  ✔ XEX pronto: {xex} ({xex.stat().st_size} bytes)", Col.GREEN))
-                print(f"    Teste no Xenia: python recomp360.py xenia \"{xex}\"")
+                print(f"    Teste no Xenia: Recomp360.cmd xenia \"{xex}\"")
             else:
                 print(paint("  ✘ Falhou ao gerar o XEX.", Col.RED))
                 return 1

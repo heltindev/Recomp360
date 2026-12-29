@@ -25,18 +25,25 @@ Sem dependências obrigatórias — o menu usa só a biblioteca padrão. Opciona
 `pyelftools` (relatório de ELF; `pip install -r requirements.txt`).
 
 ```
-  RECOMP360 · recompilador estático PS2 → Xbox 360
-  AMBIENTE  WSL  PS2Recomp  Runtime PC  xsdk  Xenia  Ghidra
-  JOGOS EM games/
-     1  Downhill Domination (USA)     PS2     recompilado
-     2  Pong: The Next Level (USA)    PS1     recompilado + XEX (boot no Xenia)
-  DICA  ...
-  [1] Selecionar jogo       [2] Importar jogo (.iso/.cue/.zip)
-  [3] Analisar ELF (PS2)    [4] Recompilar (MIPS → C++)
-  [5] Compilar runtime PC   [6] Rodar no PC (WSLg)
-  [7] Relatório             [8] Ferramentas e licenças
-  [9] Testar XEX no Xenia   [g] Ghidra (CSV)   [o] Abrir pasta   [0] Sair
+  RECOMP360  v0.3.0
+
+  ▶ 1. Downhill Domination (USA)  (PS2 · imagem pronta (falta extrair))
+    2. Pink Pong  (PS2 · ELF detectado)
+    3. Pong: The Next Level (USA)  (PS1 · sem imagem em games/)
+
+  [1] Jogar  (PS1 abre no Xenia, PS2 testa no PC)
+  [2] Adicionar jogo
+  [3] Trocar jogo
+  [4] Ver relatório
+  [5] Avançado
+  [0] Sair
 ```
+
+**Jogar** faz tudo sozinho, executando só as etapas que faltam: no PS1, recompila,
+gera o XEX e abre no Xenia; no PS2, analisa/recompila/compila o runtime e testa no PC.
+As opções técnicas (analisar, recompilar, runtime, rodar no PC, testar XEX, Ghidra,
+abrir pasta, ferramentas) ficam no submenu **Avançado**. Se faltar a imagem do jogo,
+o programa avisa o caminho esperado em `games/` em vez de falhar com erro cru.
 
 Também funciona por linha de comando (`--no-color` opcional):
 
@@ -52,6 +59,9 @@ Recomp360.cmd build-xex <slug>
 Recomp360.cmd report <slug>
 Recomp360.cmd ghidra <slug>
 Recomp360.cmd xenia [arquivo.xex]
+Recomp360.cmd jogar <slug> [--sem-build]
+Recomp360.cmd test
+Recomp360.cmd tool <nome> [args]
 ```
 
 ## Estrutura (simples)
