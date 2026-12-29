@@ -27,7 +27,11 @@ static void setV0(R5900Context *ctx, uint32_t v) { SET_GPR_S32(ctx, 2, (int32_t)
 
 void r360_stub(const char *name, R5900Context *ctx)
 {
-    if (logged++ < 400)
+    static const char *seen[512];  // cada stub aparece uma vez no log
+    static unsigned count;
+    unsigned i = 0;
+    while (i < count && seen[i] != name) i++;
+    if (i == count && count < 512 && (seen[count++] = name))
         xsdk_log_write("R360: stub %s a0=%08X a1=%08X ra=%08X", name, (unsigned)GPR_U32(ctx, 4),
                        (unsigned)GPR_U32(ctx, 5), (unsigned)GPR_U32(ctx, 31));
     setV0(ctx, 0);
@@ -64,14 +68,38 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, uint32_t t
     return ctx->pc == fallthrough;
 }
 
-void PS2Runtime::handleSyscall(uint8_t *, R5900Context *ctx, uint32_t id)
+// Tabela de syscalls do kernel do EE: o crt da Sony instala rotinas e depois
+// procura a propria tabela na memoria, entao ela precisa existir na RDRAM.
+static uint32_t overrides[256];
+static void poke32le(uint32_t addr, uint32_t v)
+{
+    v = std::byteswap(v);
+    std::memcpy(rdram + addr, &v, 4);
+}
+
+void PS2Runtime::handleSyscall(uint8_t *ram, R5900Context *ctx, uint32_t id)
 {
     uint32_t n = id ? id : GPR_U32(ctx, 3);
     const uint32_t a0 = GPR_U32(ctx, 4), a1 = GPR_U32(ctx, 5), a2 = GPR_U32(ctx, 6);
     if (logged++ < 400) xsdk_log_write("R360: syscall 0x%X a0=%08X a1=%08X", (unsigned)n, (unsigned)a0, (unsigned)a1);
+    if (n == 0x74) {  // SetSyscall
+        if (a0 < 256) { overrides[a0] = a1; poke32le(0x11F80u + a0 * 4, a1); }
+        setV0(ctx, 0);
+        return;
+    }
+    if (n < 256 && overrides[n]) {  // rotina instalada pelo proprio jogo
+        if (auto fn = find(overrides[n])) {
+            const uint32_t pc = ctx->pc;
+            ctx->pc = overrides[n];
+            fn(ram, ctx, this);
+            ctx->pc = pc;
+            return;
+        }
+        halt("syscall instalada sem funcao", overrides[n]);
+        return;
+    }
     if (n == 0x3C) setV0(ctx, a1 == 0xFFFFFFFFu ? PS2_RAM_SIZE - 16 : a1 + a2);  // SetupThread
     else if (n == 0x3D) setV0(ctx, a1 == 0xFFFFFFFFu ? PS2_RAM_SIZE - 0x10000 : a0 + a1);  // SetupHeap
-    else if (n == 0x83) setV0(ctx, a2);  // FindAddress: devolve o alvo procurado
     else setV0(ctx, 0);
 }
 void PS2Runtime::handleBreak(uint8_t *, R5900Context *ctx) { halt("BREAK", ctx->pc); }
@@ -123,7 +151,10 @@ static uint32_t le32(const uint8_t *p) { uint32_t v; std::memcpy(&v, p, 4); retu
 
 int main()
 {
+    xsdk_log_set_dbgprint(true);  // sem isto o log nao aparece no Xenia
     xsdk_log_write("R360: inicio (diagnostico Downhill)");
+    poke32le(0x2F0u, 0x8001u);  // onde o kernel real guarda o endereco da tabela
+    poke32le(0x2F8u, 0x1F80u);
     const uint32_t entry = le32(game_elf + 24), phoff = le32(game_elf + 28);
     const unsigned phnum = game_elf[44] | game_elf[45] << 8;
     for (unsigned i = 0; i < phnum; i++) {
