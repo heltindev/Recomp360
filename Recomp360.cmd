@@ -1,5 +1,13 @@
 @echo off
 chcp 65001 >nul
+if "%~1"=="" (
+  net session >nul 2>&1
+  if errorlevel 1 (
+    powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+    exit /b
+  )
+)
+title RECOMP360 [ADMIN / DEV]
 cd /d "%~dp0"
 set "PY=%LOCALAPPDATA%\Python\bin\python.exe"
 if not exist "%PY%" set "PY=python"
@@ -323,13 +331,16 @@ def discover_games() -> list[dict]:
             if elf is None:
                 elf = ps2disc.find_ps2_elf(disc)
         source_file = loose_by_slug.get(slug)
-        if source_file is None and (gdir / "image").is_dir():
-            cues = sorted((gdir / "image").glob("*.cue"))
-            isos = sorted((gdir / "image").glob("*.iso"), key=lambda p: -p.stat().st_size)
-            zips = sorted((gdir / "image").glob("*.zip"))
-            cands = cues or isos or zips
-            if cands:
-                source_file = cands[0]
+        if source_file is None:
+            for folder in (gdir / "image", gdir):
+                if folder.is_dir():
+                    cues = sorted(folder.glob("*.cue"))
+                    isos = sorted(folder.glob("*.iso"), key=lambda p: -p.stat().st_size)
+                    zips = sorted(folder.glob("*.zip"))
+                    cands = cues or isos or zips
+                    if cands:
+                        source_file = cands[0]
+                        break
         kind = ps2disc.detect_kind(elf) if elf else prof.get("kind")
         platform = prof.get("platform") or {"ps2-elf": "ps2", "ps1-exe": "ps1"}.get(kind, "?")
         if platform == "?" and source_file and source_file.suffix.lower() == ".iso":
@@ -337,6 +348,8 @@ def discover_games() -> list[dict]:
             if meta.get("valid") and meta.get("system_id") == "PLAYSTATION":
                 platform = "ps2"
         out = OUTPUT_DIR / slug
+        if not prof and not elf and source_file is None:
+            continue
         if elf:
             stage = compute_stage(kind, platform, out)
         elif source_file is not None:
@@ -386,14 +399,22 @@ def dir_stats(path: Path) -> dict:
 # --------------------------------------------------------------------------- #
 # Banner / painel
 # --------------------------------------------------------------------------- #
+def _is_admin() -> bool:
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
 def render_dashboard(games: list[dict], active: int, probe: dict) -> str:
-    out = ["", "  " + paint("RECOMP360", Col.BOLD + Col.CYAN) + paint(f"  v{VERSION}", Col.GRAY), ""]
+    badge = paint("  [ADMIN / DEV]", Col.GREEN) if _is_admin() else paint("  [DEV]", Col.GRAY)
+    out = ["", "  " + paint("RECOMP360", Col.BOLD + Col.CYAN) + paint(f"  v{VERSION}", Col.GRAY) + badge, ""]
     if not games:
-        out.append("  Nenhum jogo ainda. Aperte 2 para adicionar.")
+        out.append("  Nenhum jogo em games/. Coloque um .iso/.cue/.zip lá e abra de novo.")
     for i, g in enumerate(games):
-        mark = paint("▶", Col.GREEN + Col.BOLD) if i == active else " "
         plat = {"ps1": "PS1", "ps2": "PS2"}.get(g["platform"], "?")
-        out.append(f"  {mark} {i + 1}. {g['name']}  " + paint(f"({plat} · {g['stage'].replace(' (PS1)', '')})", Col.GRAY))
+        num = paint(f"[{i + 1}]", Col.BOLD + Col.GREEN)
+        out.append(f"  {num} {g['name']}  " + paint(f"({plat} · {g['stage'].replace(' (PS1)', '')})", Col.GRAY))
     missing = [label for label, ok in (
         ("WSL", probe.get("wsl", False)),
         ("PS2Recomp", probe.get("analyzer", False)),
@@ -403,10 +424,7 @@ def render_dashboard(games: list[dict], active: int, probe: dict) -> str:
         out.append("")
         out.append("  " + paint("Não encontrado: " + ", ".join(missing), Col.YELLOW))
     out.append("")
-    for key, label in (("1", "Jogar  (PS1 abre no Xenia, PS2 testa no PC)"),
-                       ("2", "Adicionar jogo"), ("3", "Trocar jogo"),
-                       ("4", "Ver relatório"), ("5", "Avançado"), ("0", "Sair")):
-        out.append("  " + paint(f"[{key}]", Col.BOLD + Col.GREEN) + " " + label)
+    out.append("  " + paint("[0]", Col.BOLD + Col.GRAY) + " Sair")
     return "\n".join(out)
 
 
@@ -1060,20 +1078,71 @@ def run_ps2(game: dict) -> bool:
     return True
 
 
+_PROG_STATE = {"phase": None, "drawn": False, "logs": [], "start": 0.0}
+
+
+def _fmt_eta(seconds: int) -> str:
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    m, s = divmod(seconds, 60)
+    if m < 60:
+        return f"{m:02d}:{s:02d}"
+    h, m = divmod(m, 60)
+    return f"{h}h{m:02d}m"
+
+
 def show_progress(phase: str, pct: int, detail: str = ""):
-    """Exibe uma barra de progresso limpa no terminal."""
+    """Exibe a barra de progresso, previsão de tempo (ETA) e log rápido abaixo."""
     pct = max(0, min(100, int(pct)))
+    now = time.monotonic()
+    if _PROG_STATE["phase"] != phase:
+        _PROG_STATE["phase"] = phase
+        _PROG_STATE["drawn"] = False
+        _PROG_STATE["logs"] = []
+        _PROG_STATE["start"] = now
+
+    elapsed = now - _PROG_STATE["start"]
+    if pct >= 100:
+        eta_txt = f"({_fmt_eta(int(round(elapsed)))})"
+    elif pct >= 5 and elapsed >= 1.0:
+        rem = int(round(elapsed * (100 - pct) / pct))
+        eta_txt = f"~{_fmt_eta(rem)}"
+    else:
+        eta_txt = "~..."
+
+    clean_det = detail.replace("\n", " ").strip()
+    logs = _PROG_STATE["logs"]
+    if clean_det and (not logs or logs[-1] != clean_det):
+        logs.append(clean_det)
+        if len(logs) > 4:
+            del logs[:-4]
+
     width = 24
     filled = (width * pct) // 100
     bar = paint("█" * filled, Col.GREEN) + paint("░" * (width - filled), Col.GRAY)
-    msg = f"  {phase:<20} [{bar}] {pct:3d}%  {detail}"
-    end = "\n" if pct >= 100 else "\r"
-    sys.stdout.write(pad(msg, max(78, terminal_width() - 2)) + end)
+    max_w = max(78, terminal_width() - 2)
+    prefix = f"  {phase:<20} [{bar}] {pct:3d}% {eta_txt:<7} "
+    avail = max(16, max_w - vlen(prefix))
+    head = pad(prefix + trunc(clean_det, avail), max_w)
+
+    lines = [head]
+    for i in range(4):
+        entry = logs[i] if i < len(logs) else ""
+        line_txt = f"    · {entry}" if entry else ""
+        lines.append(pad(paint(trunc(line_txt, max_w), Col.GRAY), max_w))
+
+    if _PROG_STATE["drawn"] and COLOR:
+        sys.stdout.write(f"\033[{len(lines)}A\r")
+    sys.stdout.write("\n".join(lines) + "\n")
     sys.stdout.flush()
+    _PROG_STATE["drawn"] = pct < 100
+    if pct >= 100:
+        _PROG_STATE["phase"] = None
 
 
 def _ensure_extracted(game: dict) -> dict:
-    """Se o jogo ainda for uma imagem solta/não extraída, move/importa sem duplicar."""
+    """Se o jogo ainda for uma imagem solta/não extraída, move/importa mostrando progresso."""
     if game.get("elf"):
         return game
     src = game.get("source_file")
@@ -1082,13 +1151,41 @@ def _ensure_extracted(game: dict) -> dict:
     src = Path(src)
     slug = game["slug"]
     img_dir = GAMES_DIR / slug / "image"
+    disc_dir = GAMES_DIR / slug / "disc"
     img_dir.mkdir(parents=True, exist_ok=True)
     if src.parent.resolve() == GAMES_DIR.resolve():
         dst = img_dir / src.name
         if not dst.exists():
             shutil.move(str(src), str(dst))
         src = dst
-    import_game(src, slug)
+
+    import threading
+    err: list[BaseException] = []
+
+    def _worker():
+        try:
+            import_game(src, slug)
+        except BaseException as exc:
+            err.append(exc)
+
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+    tick = 0
+    while t.is_alive():
+        cnt = 0
+        latest = ""
+        if disc_dir.is_dir():
+            files = [p for p in disc_dir.rglob("*") if p.is_file()]
+            cnt = len(files)
+            if files:
+                latest = max(files, key=lambda p: p.stat().st_mtime).name
+        pct = min(45, 10 + (tick % 35)) if cnt == 0 else min(48, 15 + min(33, cnt // 4))
+        msg = f"extraindo {cnt} arqs" + (f" ({latest})" if latest else f" ({src.name})...")
+        show_progress("Engenharia reversa", pct, msg)
+        tick += 1
+        t.join(0.25)
+    if err:
+        raise err[0]
     refreshed = discover_games()
     return next((g for g in refreshed if g["slug"] == slug), game)
 
@@ -1099,22 +1196,22 @@ def action_play(game: dict):
         img = prof.get("image") or "image/<imagem do jogo>.iso"
         print("  Falta a imagem deste jogo em games/.")
         print(f"  Coloque o disco em games/{game['slug']}/{img}")
-        print("  ou use [2] Adicionar jogo e aponte para o .iso/.cue/.zip dele.")
+        print("  ou use [3] Adicionar jogo e aponte para o .iso/.cue/.zip dele.")
         pause(); return
 
     # Fase 1: Engenharia reversa
-    show_progress("Engenharia reversa", 15, "extraindo disco e arquivos...")
+    show_progress("Engenharia reversa", 10, "preparando imagem...")
     game = _ensure_extracted(game)
     if not game.get("elf"):
         show_progress("Engenharia reversa", 100, "executável não encontrado")
         print(paint("  ✘ Nenhum executável PS1/PS2 encontrado na imagem.", Col.RED))
         pause(); return
 
-    show_progress("Engenharia reversa", 50, f"executável {game['elf'].name}")
+    show_progress("Engenharia reversa", 50, f"executável: {game['elf'].name}")
     engine = engine_router.classify_game(game)["engine"]
     game["out"].mkdir(parents=True, exist_ok=True)
     if engine == "ps1":
-        show_progress("Engenharia reversa", 80, "analisando MIPS R3000A e CFG...")
+        show_progress("Engenharia reversa", 75, f"analisando {game['elf'].name} (R3000A)...")
         info = engine_router.analyze_ps1(game["elf"], game["out"])
         if not info.get("valid"):
             show_progress("Engenharia reversa", 100, "falhou")
@@ -1123,17 +1220,20 @@ def action_play(game: dict):
         show_progress("Engenharia reversa", 100,
                       f"{info.get('functions_discovered', 0)} funções, {info.get('reachable_instructions', 0)} instruções")
     elif engine == "ps2":
-        show_progress("Engenharia reversa", 75, "analisando ELF MIPS R5900 (PS2Recomp)...")
+        show_progress("Engenharia reversa", 60, f"analisando {game['elf'].name} (MIPS R5900)...")
         analysis = parse_analyzer_log(game["out"] / "analyzer.log")
         if not (game["out"] / "config.toml").exists() or not analysis or analysis["failed"]:
-            ok, output = ps2recomp.analyze(game["slug"], game["elf"], game["out"])
+            def _on_an(n, _tot, detail):
+                pct = min(95, 60 + min(35, n // 2))
+                show_progress("Engenharia reversa", pct, detail or f"analisando ({n} linhas)...")
+            ok, output = ps2recomp.analyze(game["slug"], game["elf"], game["out"], on_progress=_on_an)
             if not ok:
                 show_progress("Engenharia reversa", 100, "falhou")
                 print_block(output, "    ", max_lines=14)
                 pause(); return
             analysis = parse_analyzer_log(game["out"] / "analyzer.log")
         stubs = analysis["stubs"] if analysis else 0
-        show_progress("Engenharia reversa", 100, f"{stubs} stubs SCE detectados")
+        show_progress("Engenharia reversa", 100, f"config.toml pronto ({stubs} stubs SCE)")
     else:
         show_progress("Engenharia reversa", 100, "formato desconhecido")
         print("  Este jogo não tem um executável PS1/PS2 reconhecido.")
@@ -1141,42 +1241,58 @@ def action_play(game: dict):
 
     # Fase 2: Recompilação para XEX / execução
     if engine == "ps1":
-        show_progress("Recompilando -> XEX", 30, "MIPS R3000A -> C++...")
-        res = engine_router.recompile_ps1(game["elf"], game["out"])
+        def _on_ps1_recomp(done, tot, detail):
+            pct = 5 + int(45 * done / max(1, tot))
+            show_progress("Recompilando -> XEX", pct, detail)
+        res = engine_router.recompile_ps1(game["elf"], game["out"], on_progress=_on_ps1_recomp)
         if not res.get("valid") or not res.get("compile_ok"):
             show_progress("Recompilando -> XEX", 100, "falhou")
             print(paint(f"  ✘ Recompilação falhou: {res.get('error') or res.get('compile_output', '')}", Col.RED))
             pause(); return
-        show_progress("Recompilando -> XEX", 75, "compilando XEX (xsdk)...")
-        ok, output, built = engine_router.build_xex_ps1(game["elf"], game["out"], game["slug"])
+
+        def _on_ps1_xex(done, tot, detail):
+            pct = 50 + int(42 * done / max(1, tot))
+            show_progress("Recompilando -> XEX", pct, f"XEX [{done}/{tot}] {detail}")
+        show_progress("Recompilando -> XEX", 52, "iniciando xsdk -> .xex...")
+        ok, output, built = engine_router.build_xex_ps1(game["elf"], game["out"], game["slug"], on_progress=_on_ps1_xex)
         if not ok:
             show_progress("Recompilando -> XEX", 100, "falhou ao gerar XEX")
             print_block(output, "    ", max_lines=14)
             pause(); return
-        show_progress("Recompilando -> XEX", 92, f"abrindo {Path(built).name} no Xenia...")
+        show_progress("Recompilando -> XEX", 95, f"abrindo {Path(built).name} no Xenia...")
+        print(paint(f"  ✔ XEX gerado: {built}", Col.GREEN))
         try:
             log_path = open_in_xenia(Path(built))
-            show_progress("Recompilando -> XEX", 100, f"XEX rodando no Xenia ({Path(built).name})")
+            show_progress("Recompilando -> XEX", 100, f"Xenia aberto com {Path(built).name}")
             print(f"    Log: {log_path}")
         except (OSError, RuntimeError) as exc:
             show_progress("Recompilando -> XEX", 100, "XEX gerado (erro ao abrir Xenia)")
             print(paint(f"  ✘ {exc}", Col.RED))
     elif engine == "ps2":
-        show_progress("Recompilando -> XEX", 35, "MIPS R5900 -> C++ (PS2Recomp)...")
         if not parse_recomp_log(game["out"] / "recomp.log"):
-            ok, output = ps2recomp.recompile(game["slug"], game["out"])
+            show_progress("Recompilando -> XEX", 5, "reescrevendo MIPS R5900 -> C++...")
+            def _on_ps2_recomp(cnt, _tot, last):
+                pct = min(48, 5 + min(43, cnt // 80))
+                show_progress("Recompilando -> XEX", pct, f"{cnt} arquivos · {last}")
+            ok, output = ps2recomp.recompile(game["slug"], game["out"], on_progress=_on_ps2_recomp)
             if not ok:
                 show_progress("Recompilando -> XEX", 100, "falhou na recompilação")
                 print_block(output, "    ", max_lines=14)
                 pause(); return
-        show_progress("Recompilando -> XEX", 70, "compilando runtime PC (WSL)...")
+        else:
+            show_progress("Recompilando -> XEX", 48, "C++ já recompilado")
+
         if not game["runtime_bin"]:
-            ok, output = ps2recomp.build_runtime(game["slug"], game["out"])
+            show_progress("Recompilando -> XEX", 50, "compilando runtime PC (WSL)...")
+            def _on_ps2_build(done, tot, detail):
+                pct = 50 + int(38 * done / max(1, tot))
+                show_progress("Recompilando -> XEX", pct, f"[{done}/{tot}] {detail}")
+            ok, output = ps2recomp.build_runtime(game["slug"], game["out"], on_progress=_on_ps2_build)
             if not ok:
                 show_progress("Recompilando -> XEX", 100, "falhou ao compilar runtime")
                 print_block(output, "    ", max_lines=14)
                 pause(); return
-        show_progress("Recompilando -> XEX", 90, "testando runtime no PC (20 s)...")
+        show_progress("Recompilando -> XEX", 92, "testando runtime no PC (20 s)...")
         rc, output = ps2recomp.run_runner(game["slug"], game["elf"], game["out"], seconds=20)
         show_progress("Recompilando -> XEX", 100, "C++ recompilado e testado no PC (XEX PS2 pendente)")
         print_block(output, "    ", max_lines=18)
@@ -1223,30 +1339,28 @@ def interactive():
         clear_screen()
         print(render_dashboard(games, active, probe))
         try:
-            choice = input("\n  " + paint("▸ Escolha: ", Col.BOLD + Col.GREEN)).strip().lower()
+            choice = input("\n  " + paint("▸ Escolha o jogo: ", Col.BOLD + Col.GREEN)).strip()
             if choice == "0":
                 return
-            if choice not in ("1", "2", "3", "4", "5"):
+            maybe_path = Path(choice.strip('"').strip("'"))
+            if not choice.isdigit() and maybe_path.exists() and maybe_path.is_file():
+                clear_screen()
+                print(header(f"IMPORTAR & RECOMPILAR — {maybe_path.name}"))
+                res = import_game(maybe_path, slugify(re.sub(r"[\(\[].*?[\)\]]", " ", maybe_path.stem) or maybe_path.stem))
+                games = discover_games()
+                game = next((g for g in games if g["slug"] == res["slug"]), None)
+                if game:
+                    action_play(game)
                 continue
-            game = games[active] if games else None
+            if not choice.isdigit():
+                continue
+            idx = int(choice) - 1
+            if not (0 <= idx < len(games)):
+                continue
+            game = games[idx]
             clear_screen()
-            if choice == "2":
-                print(header("ADICIONAR JOGO"))
-                action_import()
-            elif choice == "5":
-                action_advanced(game, games, probe)
-            elif not game:
-                print("  Adicione um jogo primeiro (opção 2).")
-                pause()
-            elif choice == "1":
-                print(header(f"JOGAR — {game['name']}"))
-                action_play(game)
-            elif choice == "4":
-                print(print_report(game))
-                pause()
-            else:
-                print(render_dashboard(games, active, probe).split("[1]")[0])
-                active = action_select(games, active)
+            print(header(f"RECOMPILAR & XEX — {game['name']}"))
+            action_play(game)
         except (EOFError, KeyboardInterrupt):
             print()
             return

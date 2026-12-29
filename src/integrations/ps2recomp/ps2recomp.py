@@ -41,21 +41,43 @@ def shq(value: str) -> str:
     return "'" + str(value).replace("'", "'\\''") + "'"
 
 
-def _bash(script: str, timeout: float | None = None) -> tuple[int, str]:
+def _bash(script: str, timeout: float | None = None, on_line=None) -> tuple[int, str]:
     """Executa um script bash no WSL via stdin (sem problemas de quoting)."""
     script = script.replace("\r\n", "\n").replace("\r", "\n")
     cmd = ["wsl.exe", "-d", WSL_DISTRO, "-u", WSL_USER, "--exec", "bash", "-s"]
+    if on_line is None:
+        try:
+            proc = subprocess.run(
+                cmd, input=script.encode("utf-8"),
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+            )
+            return proc.returncode, proc.stdout.decode("utf-8", errors="replace")
+        except FileNotFoundError:
+            return 127, "wsl.exe nao encontrado (WSL2 instalado?)"
+        except subprocess.TimeoutExpired as exc:
+            out = (exc.stdout or b"").decode("utf-8", errors="replace") if exc.stdout else ""
+            return 124, out + f"\n[timeout de {timeout}s]"
     try:
-        proc = subprocess.run(
-            cmd, input=script.encode("utf-8"),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
-        return proc.returncode, proc.stdout.decode("utf-8", errors="replace")
     except FileNotFoundError:
         return 127, "wsl.exe nao encontrado (WSL2 instalado?)"
-    except subprocess.TimeoutExpired as exc:
-        out = (exc.stdout or b"").decode("utf-8", errors="replace") if exc.stdout else ""
-        return 124, out + f"\n[timeout de {timeout}s]"
+    assert proc.stdin is not None and proc.stdout is not None
+    proc.stdin.write(script.encode("utf-8"))
+    proc.stdin.close()
+    lines: list[str] = []
+    for raw in iter(proc.stdout.readline, b""):
+        text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+        if text.startswith("@@PROG "):
+            try:
+                on_line(text[7:])
+            except Exception:
+                pass
+        else:
+            lines.append(text)
+    rc = proc.wait(timeout=timeout)
+    return rc, "\n".join(lines)
 
 
 def probe(timeout: float = 15) -> dict:
@@ -95,7 +117,8 @@ def _split_exit(rc: int, out: str) -> tuple[bool, str]:
     return ok, out
 
 
-def analyze(slug: str, elf_path: Path, out_dir: Path, timeout: float = 600) -> tuple[bool, str]:
+def analyze(slug: str, elf_path: Path, out_dir: Path, timeout: float = 600,
+            on_progress=None) -> tuple[bool, str]:
     """Roda ps2_analyzer: gera config.toml e analyzer.log (salvos em out_dir)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -105,7 +128,15 @@ W={shq(w)}
 OUT={shq(to_wsl(out_dir))}
 mkdir -p "$W" "$OUT" "$W/output" || {{ echo "ERRO: nao consegui criar pastas no WSL"; exit 2; }}
 rm -f "$W/config.toml" "$W/analyzer.log"
-{shq(ANALYZER_BIN)} {shq(to_wsl(elf_path))} "$W/config.toml" > "$W/analyzer.log" 2>&1
+{shq(ANALYZER_BIN)} {shq(to_wsl(elf_path))} "$W/config.toml" > "$W/analyzer.log" 2>&1 &
+pid=$!
+while kill -0 $pid 2>/dev/null; do
+  n=$(wc -l < "$W/analyzer.log" 2>/dev/null || echo 0)
+  last=$(tail -n 1 "$W/analyzer.log" 2>/dev/null | tr -d '\\r')
+  echo "@@PROG $n $last"
+  sleep 0.35
+done
+wait $pid
 rc=$?
 echo "{EXIT_MARK}$rc"
 cp -f "$W/analyzer.log" "$OUT/analyzer.log" 2>/dev/null
@@ -114,11 +145,18 @@ echo "--- resumo do analyzer ---"
 grep -E "library functions|runtime handlers|potential patches|jump tables|Failed|Input ELF|Output TOML" "$W/analyzer.log" | tail -n 10
 exit $rc
 """
-    rc, out = _bash(script, timeout=timeout)
+    def _on_line(msg: str):
+        if on_progress:
+            parts = msg.split(" ", 1)
+            n = int(parts[0]) if parts[0].isdigit() else 0
+            detail = parts[1] if len(parts) > 1 else ""
+            on_progress(n, 0, detail)
+    rc, out = _bash(script, timeout=timeout, on_line=_on_line if on_progress else None)
     return _split_exit(rc, out)
 
 
-def recompile(slug: str, out_dir: Path, timeout: float | None = None) -> tuple[bool, str]:
+def recompile(slug: str, out_dir: Path, timeout: float | None = None,
+              on_progress=None) -> tuple[bool, str]:
     """Roda ps2_recomp com o config.toml do jogo; salva recomp.log e resumo."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -128,7 +166,15 @@ W={shq(w)}
 OUT={shq(to_wsl(out_dir))}
 [ -s "$W/config.toml" ] || {{ echo "ERRO: config.toml ausente - rode a analise primeiro"; exit 2; }}
 rm -rf "$W/output"; mkdir -p "$W/output" "$OUT" || exit 2
-{shq(RECOMP_BIN)} "$W/config.toml" > "$W/recomp.log" 2>&1
+{shq(RECOMP_BIN)} "$W/config.toml" > "$W/recomp.log" 2>&1 &
+pid=$!
+while kill -0 $pid 2>/dev/null; do
+  cnt=$(ls -1 "$W/output" 2>/dev/null | wc -l)
+  last=$(ls -1t "$W/output" 2>/dev/null | head -n 1)
+  echo "@@PROG $cnt $last"
+  sleep 0.3
+done
+wait $pid
 rc=$?
 echo "{EXIT_MARK}$rc"
 cp -f "$W/recomp.log" "$OUT/recomp.log" 2>/dev/null
@@ -140,12 +186,18 @@ echo "TAMANHO: $(du -sh "$W/output" | cut -f1)"
 echo "ARQUIVOS: $(find "$W/output" -type f | wc -l)"
 exit $rc
 """
-    rc, out = _bash(script, timeout=timeout)
+    def _on_line(msg: str):
+        if on_progress:
+            parts = msg.split(" ", 1)
+            cnt = int(parts[0]) if parts[0].isdigit() else 0
+            last = parts[1] if len(parts) > 1 else ""
+            on_progress(cnt, 0, last)
+    rc, out = _bash(script, timeout=timeout, on_line=_on_line if on_progress else None)
     return _split_exit(rc, out)
 
 
 def build_runtime(slug: str, out_dir: Path, jobs: int = 6,
-                  timeout: float | None = None) -> tuple[bool, str]:
+                  timeout: float | None = None, on_progress=None) -> tuple[bool, str]:
     """Copia o C++ gerado do jogo para o runtime PC e compila (ps2EntryRunner)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -169,7 +221,14 @@ for h in ps2_recompiled_functions.h ps2_recompiled_stubs.h; do
   cmp -s "$W/output/$h" "$R/ps2xRuntime/include/$h" || cp -f "$W/output/$h" "$R/ps2xRuntime/include/$h"
 done
 cd "$R" || exit 2
-cmake --build build_runtime -j {int(jobs)} > "$W/runtime_build.log" 2>&1
+cmake --build build_runtime -j {int(jobs)} > "$W/runtime_build.log" 2>&1 &
+pid=$!
+while kill -0 $pid 2>/dev/null; do
+  line=$(grep -E '^\\[[0-9]+/[0-9]+\\]' "$W/runtime_build.log" 2>/dev/null | tail -n 1 | tr -d '\\r')
+  [ -n "$line" ] && echo "@@PROG $line"
+  sleep 0.4
+done
+wait $pid
 rc=$?
 echo "{EXIT_MARK}$rc"
 cp -f "$W/runtime_build.log" "$OUT/runtime_build.log" 2>/dev/null
@@ -181,7 +240,15 @@ fi
 tail -n 8 "$W/runtime_build.log"
 exit $rc
 """
-    rc, out = _bash(script, timeout=timeout)
+    import re as _re
+    def _on_line(msg: str):
+        if on_progress:
+            m = _re.match(r"\[(\d+)/(\d+)\]\s*(.*)", msg.strip())
+            if m:
+                done, total, rest = int(m.group(1)), int(m.group(2)), m.group(3)
+                fname = rest.split("/")[-1].split("\\")[-1]
+                on_progress(done, total, fname)
+    rc, out = _bash(script, timeout=timeout, on_line=_on_line if on_progress else None)
     return _split_exit(rc, out)
 
 

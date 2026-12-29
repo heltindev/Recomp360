@@ -53,7 +53,8 @@ def analyze_ps1(exe_path: Path, out_dir: Path) -> dict:
     return {"psx_exe": exe_info, "analysis": analysis}
 
 
-def recompile_ps1(exe_path: Path, out_dir: Path, max_functions: int | None = None) -> dict:
+def recompile_ps1(exe_path: Path, out_dir: Path, max_functions: int | None = None,
+                  on_progress=None) -> dict:
     """Gera C++ deterministico de todas as funcoes PS1 e compila com g++ no WSL."""
     out_dir = Path(out_dir)
     recomp_dir = out_dir / "recomp"
@@ -72,20 +73,35 @@ def recompile_ps1(exe_path: Path, out_dir: Path, max_functions: int | None = Non
             extra_entries = [0x800e1d00]
             extra_file.parent.mkdir(parents=True, exist_ok=True)
             extra_file.write_text('["0x800e1d00"]\n', encoding="utf-8")
+    if on_progress:
+        on_progress(1, 3, "gerando fontes C++ (ps1_funcs_*.cpp)...")
     report = ps1_emitter.recompile_psx_full(
         exe_path, recomp_dir, max_functions=max_functions, extra_entries=extra_entries
     )
     if not report.get("valid"):
         return report
     recomp_wsl = ps2recomp.to_wsl(recomp_dir)
+    cpp_files = sorted(recomp_dir.glob("ps1_funcs_*.cpp")) + [recomp_dir / "ps1_dispatch.cpp"]
+    total_cpp = max(1, len(cpp_files))
     script = f"""set -e
 cd {ps2recomp.shq(recomp_wsl)}
 rm -f *.o libps1_recomp.a
-printf '%s\\n' ps1_funcs_*.cpp ps1_dispatch.cpp | xargs -P 6 -I{{}} g++ -std=c++20 -O2 -Wall -c "{{}}" -o "{{}}.o"
+i=0
+for f in ps1_funcs_*.cpp ps1_dispatch.cpp; do
+  i=$((i+1))
+  echo "@@PROG $i/{total_cpp} $f -> $f.o"
+  g++ -std=c++20 -O2 -Wall -c "$f" -o "$f.o"
+done
+echo "@@PROG {total_cpp}/{total_cpp} empacotando libps1_recomp.a"
 ar rcs libps1_recomp.a *.o
 ls -lh libps1_recomp.a
 """
-    rc, out = ps2recomp._bash(script)
+    def _on_line(msg: str):
+        if on_progress:
+            parts = msg.split(" ", 1)
+            done, tot = (int(x) for x in parts[0].split("/")) if "/" in parts[0] else (0, total_cpp)
+            on_progress(done, tot, parts[1] if len(parts) > 1 else "")
+    rc, out = ps2recomp._bash(script, on_line=_on_line if on_progress else None)
     report["compile_ok"] = (rc == 0) and (recomp_dir / "libps1_recomp.a").exists()
     report["compile_output"] = out.strip()
     report["lib_file"] = str(recomp_dir / "libps1_recomp.a")
@@ -166,7 +182,7 @@ PS1_X360_RUNNER_CPP = Path(__file__).resolve().parent / "ps1" / "runtime" / "ps1
 XSDK_CMAKE_TOOLCHAIN = "/root/xsdk/cmake/xsdk.cmake"
 
 
-def build_xex_ps1(exe_path: Path, out_dir: Path, slug: str) -> tuple[bool, str, Path | None]:
+def build_xex_ps1(exe_path: Path, out_dir: Path, slug: str, on_progress=None) -> tuple[bool, str, Path | None]:
     """Compila o codigo PS1 recompilado + runner Xbox 360 com o xsdk (WSL) e gera o .xex.
 
     O PS-X EXE vai embutido no XEX via header gerado em output/<slug>/xex_build/
@@ -219,11 +235,22 @@ xsdk_add_xex({slug} TITLE_ID 0x52433630 NAME "Recomp360 {slug}")
     script = f"""set -e
 cmake -S {ps2recomp.shq(build_wsl)} -B {ps2recomp.shq(build_wsl + '/build')} -G Ninja \\
   -DCMAKE_TOOLCHAIN_FILE={XSDK_CMAKE_TOOLCHAIN} 2>&1 | tail -5
-cmake --build {ps2recomp.shq(build_wsl + '/build')} -j 6 2>&1 | tail -20
+cmake --build {ps2recomp.shq(build_wsl + '/build')} -j 6 2>&1 | while IFS= read -r line; do
+  echo "$line"
+  case "$line" in \\[*/*\\]*) echo "@@PROG $line" ;; esac
+done
 ls -lh {ps2recomp.shq(build_wsl + '/build/' + slug + '.xex')}
 cp {ps2recomp.shq(build_wsl + '/build/' + slug + '.xex')} {ps2recomp.shq(ps2recomp.to_wsl(xex_path))}
 ls -lh {ps2recomp.shq(ps2recomp.to_wsl(xex_path))}
 """
-    rc, out = ps2recomp._bash(script, timeout=900)
+    import re as _re
+    def _on_line(msg: str):
+        if on_progress:
+            m = _re.match(r"\[(\d+)/(\d+)\]\s*(.*)", msg.strip())
+            if m:
+                done, total, rest = int(m.group(1)), int(m.group(2)), m.group(3)
+                fname = rest.split("/")[-1].split("\\")[-1]
+                on_progress(done, total, fname)
+    rc, out = ps2recomp._bash(script, timeout=900, on_line=_on_line if on_progress else None)
     ok = (rc == 0) and xex_path.exists()
     return ok, out.strip(), xex_path if ok else None

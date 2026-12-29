@@ -42,7 +42,3 @@ venv/
 *.bak
 .DS_Store
 Thumbs.db
-
-# Segredos locais
-.env
-.env.*
