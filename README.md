@@ -156,29 +156,53 @@ Xenia Canary (teste)                  ← falta GPU/CD/SPU/controle do PS1 p/ jo
   `python recomp360.py build-xex pong_the_next_level` →
   `output/pong_the_next_level/bin/pong_the_next_level.xex`.
 
-## O que falta
+## O que falta para o programa funcionar
 
-### Pong (PS1) — para ficar jogável no Xenia/Xbox 360
-- [ ] GPU do PS1: registradores, DMA, VRAM, VBlank — é o que o boot está esperando no
-      loop de polling em `0x800ded88`.
-- [ ] CD-ROM: leitura dos arquivos do jogo a partir do disco extraído.
-- [ ] Timers e interrupções (IRQ) do PS1.
-- [ ] Áudio (SPU) e controle (pad) mapeados para o Xbox 360.
-- [ ] Continuar o ciclo de handlers de BIOS e `extra_entries.json` conforme o boot
-      avançar além do polling; idealmente automatizar a descoberta de entradas indiretas.
-- [ ] Evitar as instruções `rldic` que o Xenia pula (ver erros abaixo), ajustando a
-      geração de código ou as flags do compilador.
+Resumo honesto: hoje o Recomp360 **recompila** o Pong (PS1) e o `.xex` **abre e executa
+o boot no Xenia**, mas o jogo ainda **não é jogável** e o Downhill Domination (PS2)
+ainda **não executou** nem no PC. Em ordem de prioridade, falta:
 
-### Downhill Domination (PS2)
-- [ ] Terminar o link do runtime PC (`ps2EntryRunner`, LTO) e fazer a primeira execução
-      no PC (WSLg).
-- [ ] Tratar os 243 stubs SCE sem handler identificados na análise.
+### 1. Pong (PS1) jogável no Xenia/Xbox 360 — bloqueio atual
+- [ ] **Destravar o polling em `0x800ded88`**: identificar o que o loop lê (GPUSTAT
+      `0x1F801814`, IRQ `0x1F801070`, CD `0x1F801800`, timers `0x1F80110x` ou variável
+      de VSync em RAM) e responder como o hardware responderia.
+- [ ] **VBlank a 60 Hz + interrupções (IRQ)**: gerar o VBlank e executar o handler que
+      o jogo registrou via `HookEntryInt`.
+- [ ] **GPU do PS1**: registradores GP0/GP1, DMA, VRAM 1024×512, desenho de
+      polígonos/sprites; começar só com os comandos que o Pong usar, logando os
+      desconhecidos. Validar salvando a VRAM em PNG no PC.
+- [ ] **Imagem na tela do Xenia**: hoje o `xsdk_present_open` falha no Xenia Canary
+      (`0xc00000b5`, sem display controller). Falta um caminho de apresentação que
+      funcione ali (estudar o `hello.xex` do xsdk e o vulkan4xenon do cuphead360);
+      sem isso, mesmo com GPU emulada, nada aparece no Xenia.
+- [ ] **CD-ROM**: ler setores direto do BIN/CUE (os arquivos extraídos perdem a
+      posição LBA que o jogo pode pedir) e responder aos comandos que o Pong usar.
+- [ ] **Controle (pad)**: mapear o controle do Xbox 360 para o pad do PS1 (SIO).
+- [ ] **Áudio (SPU)**: no começo um stub que aceita os comandos; som de verdade depois.
+- [ ] **Saltos indiretos automáticos**: hoje destinos novos entram na mão em
+      `extra_entries.json`. Falta um fallback (interpretador R3000A pequeno) que
+      execute o destino não recompilado e anote o endereço para o próximo build.
+- [ ] **Evitar `rldic`**: 43 instruções que o Xenia pula; ajustar geração de código/
+      flags (tipos de 32 bits) e conferir com `objdump`.
+- [ ] **Testar em console real** (RGH/JTAG): até hoje só Xenia Canary.
+
+### 2. Downhill Domination (PS2) rodando
+- [ ] Terminar o link do runtime PC (`ps2EntryRunner`), primeiro sem LTO e com menos
+      jobs em paralelo, e fazer a **primeira execução no PC** (WSLg).
+- [ ] Implementar os stubs SCE que forem realmente chamados (243 sem handler na
+      análise; logar cada um e implementar só os que aparecerem).
 - [ ] Portar o runtime PS2 para o Xbox 360 (xsdk): EE/VU/GS/IOP/SPU2, gráfico, som,
       controle e leitura de disco; gerar o `.xex` do jogo e testar no Xenia.
 
-### Geral
+### 3. Programa em geral
+- [ ] Automatizar o ciclo recompilar → build-xex → testar no Xenia num comando só,
+      com relatório do que executou e onde parou.
 - [ ] Interface gráfica (hoje é terminal/menu visual).
-- [ ] Suporte a PS3 (só ideia por enquanto; nada implementado).
+- [ ] Suporte a outros jogos PS1 além do Pong (perfis, testes) e, um dia, PS3
+      (só ideia por enquanto; nada implementado).
+- [ ] Definir a licença do Recomp360. Referências estudadas (cuphead360 sem licença
+      na raiz; PCSXR-360/PSX360 família PCSX, GPLv2) estão registradas em
+      `src/external/dependencies.toml`; nenhum código delas foi incorporado.
 
 ## Erros e problemas conhecidos (29/12/2026)
 
