@@ -1,129 +1,228 @@
 # Recomp360
 
-Recompilador estático modular **PlayStation 1/2 → C++ → Xbox 360 (XEX)**, com menu visual de terminal.
+**Recomp360 is an open-source tool that translates PlayStation 1 and PlayStation 2 games into Xbox 360 programs (`.xex` files) — ahead of time, on your computer.**
 
-> Estudo pessoal de engenharia reversa / recompilação. Não redistribuir jogos nem assets.
-> Não usa IA em tempo de execução: tudo roda offline e é determinístico — o próprio
-> computador reescreve o código com as regras e a análise programadas na ferramenta.
-> Ferramentas de terceiros ficam em `0. PROGRAMA/src/external/dependencies.toml` e `0. PROGRAMA/docs/FERRAMENTAS.md`.
+> **Honest status up front:** this project is in development and **no game is playable yet**.
+> What already works is real and tested (see "What already truly works" below): games have
+> been translated, Xbox 360 files have been generated, and those files open and run the
+> game's opening code ("boot") in the Xenia emulator. What is still missing is mainly the
+> part that draws the game's picture on screen, plus full sound, controller, memory card
+> and more games. This README explains everything in plain language first, then gives the
+> full technical details at the end — nothing is hidden.
 
-Além do pipeline PS2, há uma engine de **PlayStation 1 em desenvolvimento** em
-`0. PROGRAMA/src/engine/ps1/` (análise do executável PS-X, decodificador MIPS R3000A, análise de
-caminhos/CFG e emissor de recompilação), com roteador por plataforma em
-`0. PROGRAMA/src/engine/router.py`. Em 29/12/2026 o *Pong: The Next Level* (PS1) foi recompilado
-(803 funções, 117.104/117.104 instruções), o boot executou no runner de diagnóstico do PC
-e o `.xex` gerado com o xsdk **abriu e executou o boot no Xenia Canary**, mantendo o título
-vivo. Isso ainda **não** significa jogo jogável: falta emular GPU/CD/áudio/controle do PS1
-(ver "O que falta" e "Erros e problemas conhecidos" abaixo).
+> **Bring your own games.** Recomp360 does **not** include any game, game assets or BIOS.
+> You supply a disc image of a game you own. Do not redistribute games or assets.
+> This is a personal reverse-engineering / recompilation study project.
 
-## Abrir o programa
+> **No AI at runtime.** Recomp360 does not use AI while it runs: everything runs offline
+> and deterministically — the computer itself rewrites the code using the rules and
+> analysis programmed into the tool. Same game + same version = same result.
+> Third-party tools are registered in `0. PROGRAM/src/external/dependencies.toml` and
+> `0. PROGRAM/docs/TOOLS.md`.
 
-- Duplo clique em **`Recomp360.cmd`**: sem argumentos, ele pede elevação (UAC) e
-  reinicia como Administrador (modo desenvolvedor); o cabeçalho da tela é limpo,
-sem versão nem badge.
-- Com argumentos no terminal (`Recomp360.cmd --status`, `test` etc.), roda direto,
-  sem pedir UAC. O código Python vive dentro do próprio `.cmd` (precisa do
-  Python 3.11+ instalado); testes e utilitários também estão embutidos nele.
+## What is Recomp360, in simple language?
 
-Sem dependências obrigatórias — o menu usa só a biblioteca padrão. Opcionais: `capstone` e
-`pyelftools` (relatório de ELF; `pip install -r requirements.txt`).
+Imagine a book written in a language you do not speak. There are two ways to read it:
 
-A tela inicial é de **um botão só**: escolher o número do jogo já executa todo o
-processo. Também dá para colar o caminho de um `.iso`/`.cue`/`.zip` no prompt para
-importar e rodar na hora. Imagens soltas em `1. PS2_GAMES/`, em `1. PS2_GAMES/<pasta>/` ou em
-`1. PS2_GAMES/<pasta>/image/` são reconhecidas automaticamente e associadas ao perfil pelo
-nome; a extração move a imagem para `1. PS2_GAMES/<slug>/image/` sem duplicar o arquivo.
-Entradas sem imagem ficam ocultas no menu.
+1. **Hire a live interpreter.** Someone sits next to you and translates every sentence
+   out loud, in real time, while you read. That is what an **emulator** does: it pretends
+   to be the original console, translating the game's instructions on the fly, every
+   second, for as long as you play. It works for almost any game, but the interpreter
+   has to keep up with the reading speed.
+2. **Translate the book once, in advance.** A translator produces a complete new edition
+   in your language. After that, you just read it directly — no interpreter needed.
+   That is **static recompilation**, and that is what Recomp360 does.
+
+A PlayStation 1/2 game is a program written for the PlayStation's processor (a MIPS
+chip). The Xbox 360 has a completely different processor (a PowerPC chip), so it cannot
+run that program directly — just like you cannot read a book in a language you do not
+know. Recomp360 reads the game's program, translates it instruction by instruction into
+C++ (a programming language both worlds understand), and then compiles that C++ into a
+real Xbox 360 program (an `.xex` file) using the open-source **xsdk** toolchain.
+
+There is a catch, and it is the hard part of this project: a game is not only its
+program. It also constantly talks to the console's hardware — "draw this triangle",
+"play this sound", "read the controller", "load the next level from the disc". On the
+Xbox 360 none of that hardware exists, so Recomp360 also needs a **runtime**: a layer of
+new code that listens to those requests and answers them the Xbox 360 way. Think of it
+as the translated book's footnotes and glossary: the story is translated, but someone
+still has to explain the references. Building that runtime — graphics (GS/VU1 on PS2,
+GPU on PS1), sound, controller, memory card, disc reading — is most of the remaining
+work, and this README is honest about exactly how far it has gotten.
+
+So, to be clear:
+
+- Recomp360 is **not an emulator**. It does not pretend to be a PlayStation while you
+  play; it converts the game beforehand into an Xbox 360 program.
+- It is **not a magic converter** either. Each game may need fixes, and today **no game
+  is playable yet** — the translated games start up and run their opening code, but you
+  cannot play them.
+- It **does not include games or a BIOS**. You bring your own disc image.
+
+## What it does, step by step (folders 0 to 4)
+
+The project folder is organized like a small factory line. Each numbered folder is one
+stage:
+
+| Folder | What it is, in plain language |
+|---|---|
+| `0. PROGRAM/` | The factory itself: the tool's source code, game profiles, documentation (`0. PROGRAM/docs/`), and local study material (`0. PROGRAM/references/`). You normally do not need to touch it. |
+| `1. PS2_GAMES/` | The loading dock: your games go here, one folder per game, with the disc image (`.iso`, `.cue`+`.bin`, `.zip`) in `image/` and the extracted disc files in `disc/`. |
+| `2. REVERSE_ENGINEERING/` | The inspection lab: analysis results per game — logs, `config.toml`, disc info, backups, and the translated C++ code. |
+| `3. XBOX360_CODE/` | The translation desk for the Xbox 360: code prepared for the 360's processor (CMake project, Xenon/PowerPC runner, headers and sources ready for the xsdk). |
+| `4. XEX_GAMES/` | The shipping shelf: the final `.xex` files generated, ready to open in Xenia or (one day) on a real Xbox 360. |
+
+And the work itself flows like this when you pick a game in the menu:
+
+1. **Reverse engineering** — the disc is extracted, the game's executable is identified,
+   and the program is analyzed (how many functions it has, which system libraries it
+   calls, and so on). Results land in `2. REVERSE_ENGINEERING/`.
+2. **Xbox 360 code** — the game program is translated to C++ and prepared for the
+   Xbox 360 in `3. XBOX360_CODE/<game>/`.
+3. **Compiling → XEX** — the xsdk compiles everything into an `.xex` in `4. XEX_GAMES/`
+   and opens it in Xenia so you can see how far it gets.
+
+While this runs, two progress bars show the work live, file by file, with a **spinner**,
+percentage, **time estimate (ETA)**, total time when finished, and a scrolling log of the
+files being extracted/rewritten/compiled under each bar. **Ctrl+C** cancels and returns
+to the menu; on the next run, finished steps and already-compiled files are reused
+(resume), so you do not start from zero.
+
+### The two translation engines (PS2 and PS1)
+
+- **PlayStation 2 games** are translated with the help of **PS2Recomp** (an existing
+  open-source recompiler, GPL-3.0, kept separate — see the license section), which
+  turns the PS2 program (MIPS R5900) into C++. Recomp360 then rewrites that C++ for the
+  Xbox 360's byte order, adds its own runtime (`0. PROGRAM/x360_runtime.cpp`), and
+  compiles it with the xsdk.
+- **PlayStation 1 games** use Recomp360's own engine, in `0. PROGRAM/src/engine/ps1/`
+  (PS-X executable analysis, MIPS R3000A decoder, path/CFG analysis and recompilation
+  emitter), with a per-platform router in `0. PROGRAM/src/engine/router.py`.
+
+## What already truly works (with evidence)
+
+Everything below was actually run and checked on 29/12/2026. If something is not listed
+here as working, assume it does not work yet.
+
+- ✅ **The one-button menu works.** Double-click `Recomp360.cmd`, pick the game number,
+  and the whole process runs with live progress (spinner/ETA/log, resume with Ctrl+C).
+  The embedded test suite passes **10/10** (`Recomp360.cmd test`).
+- ✅ **The Xbox 360 toolchain works end to end.** The xsdk's sample `hello.xex` loaded
+  and ran in Xenia Canary (validated on 29/12/2026), proving the
+  compile → `.xex` → Xenia path.
+- ✅ **Disc extraction works** for ISO and BIN/CUE images.
+- ✅ **A PS2 game was translated:** *Downhill Domination (USA) (Demo)* — 5.248 of 5.373
+  functions translated (97,7%), producing about 90 MB of C++, with 0 failures.
+- ✅ **A PS2 diagnostic XEX exists and runs:** `4. XEX_GAMES/downhill_diagnostic.xex`
+  opens in Xenia, executes the translated game code, reads the real disc image, prints
+  the game's own messages, plays the opening audio stream, and shows a **diagnostic
+  screen** (a dashboard with technical info — not the game's picture). It does **not**
+  start the game properly and is **not playable**: there is no full GS/VU1 video yet,
+  sound and controller are only partial. Details in the technical section below.
+- ✅ **A PS1 game was translated and its boot runs on "Xbox 360":** *Pong: The Next
+  Level* (PS1) was recompiled (803 functions, 117.104/117.104 instructions in one
+  generation; 804 functions, 117.081/117.081 with an extra entry in another), its boot
+  executed in the PC diagnostic runner, and the `.xex` generated with the xsdk **opened
+  and executed the boot in Xenia Canary**, keeping the title alive. It is still **not
+  playable**: PS1 GPU/CD/audio/controller emulation is missing, so there is no game
+  picture.
+- ✅ **Another PS2 game was translated:** *Pink Pong (Europe)* — 3.014/3.221 functions
+  (93,6%), 51 MB of C++. Its PC runtime hit a known callback-stack error that has a
+  defensive fix applied but **not yet proven** (the game image was missing at retest).
+
+## What is still missing to finish the project
+
+In plain language, in order of importance:
+
+1. **The game's picture (video).** This is the big one. On PS2, the graphics chip (GS)
+   and its geometry partner (VU1) are not fully implemented: today there is a diagnostic
+   screen and the first real graphics packets from the game are being decoded, but no
+   full GS/VU1 video — so you do not see the game itself. On PS1, the GPU is not
+   emulated yet either. Without this, nothing is playable, no matter how well the
+   translation works.
+2. **Full sound.** The PS2 opening audio stream already plays, but real IOP/SPU2 sound
+   (the PS2's sound subsystem and its second processor) is not done; several sound
+   replies are still simulated for this specific game. PS1 audio (SPU) is only a stub
+   plan so far.
+3. **Controller.** Partial: on PS2, controller initialization and reading are wired to
+   the Xbox 360 controller (`XamInputGetState`), but pressure/vibration/disconnect
+   handling still needs refinement. On PS1, mapping the Xbox 360 pad to the PS1 pad
+   (SIO) is still to do.
+4. **Memory card.** Initialization exists as a stub; mapping a virtual save to a local
+   file on Xbox 360 storage is still to do (PS2 `sceMc*`).
+5. **IOP (the PS2's second processor).** Several system replies (RPC) are simulated
+   with game-specific answers instead of a real IOP. Replacing those simulations with
+   real behavior is required for other games to work.
+6. **Opening video decoding (PS2).** The opening movie stream is read and its audio
+   plays, but the MPEG-2/IPU video decoder is not implemented yet, so the movie picture
+   does not appear.
+7. **More games.** Only three games have been through the pipeline so far (Downhill
+   Domination Demo and Pink Pong on PS2, Pong on PS1). Other games will need profiles,
+   testing and fixes; PS3 is only an idea for someday, nothing is implemented.
+8. **Real console testing.** Everything so far was tested in Xenia Canary, not on a
+   real Xbox 360 (RGH/JTAG).
+9. **Polish:** a graphical interface (today it is a terminal menu), automating the
+   recompile → build-xex → test-in-Xenia cycle in one command with a report, and
+   automatic handling of new indirect jumps on PS1.
+
+The detailed stage plan (boot/kernel, opening video, DMA → GIF → GS graphics, VIF1/VU1
+geometry, IOP/audio, controller/memory card/optimization) is in
+`0. PROGRAM/docs/PLAN.md` and summarized in the technical section below.
+
+## How to use
+
+### Requirements
+
+- **Windows** with **Python 3.11+** installed (the menu/CLI is Python, embedded in
+  `Recomp360.cmd`; it uses only the standard library — no mandatory dependencies).
+  Optional: `capstone` and `pyelftools` for the ELF report
+  (`pip install -r requirements.txt`).
+- **WSL** (Debian) — the heavy lifting (PS2Recomp, xsdk builds) runs there.
+- **PS2Recomp** in WSL (`/root/PS2Recomp`) — the PS2 translation core (GPL-3.0,
+  separate dependency, not included in this repository).
+- **xsdk** in WSL (`/root/xsdk`) — the open-source Xbox 360 toolchain that compiles
+  the C++ and generates the `.xex`.
+- **Xenia Canary** — to test the generated `.xex` files.
+- **Your own game disc image** (`.iso`, `.cue`+`.bin` or `.zip`) in `1. PS2_GAMES/`.
+  No games or BIOS are included.
+
+### The one-button menu (recommended)
+
+- Double-click **`Recomp360.cmd`**: with no arguments, it requests elevation (UAC) and
+  restarts as Administrator (developer mode); the screen header is clean, with no
+  version or badge.
+- The start screen has **one button only**: choosing the game number runs the whole
+  process. You can also paste the path of an `.iso`/`.cue`/`.zip` at the prompt to
+  import and run it right away. Loose images in `1. PS2_GAMES/`, in
+  `1. PS2_GAMES/<folder>/` or in `1. PS2_GAMES/<folder>/image/` are recognized
+  automatically and matched to a profile by name; extraction moves the image to
+  `1. PS2_GAMES/<slug>/image/` without duplicating the file. Entries with no image stay
+  hidden in the menu. If a game's image is missing, the program tells you the expected
+  path in `1. PS2_GAMES/`.
 
 ```
   ╔════════════════════════════════════════════════════════════════════╗
   ║  RECOMP360   PS1 / PS2 ──▶ XBOX 360 (.XEX)                         ║
   ╚════════════════════════════════════════════════════════════════════╝
 
-  [1] Downhill Domination      PS2 · recompilado
-  [2] Pink Pong                PS2 · recompilado
+  [1] Downhill Domination      PS2 · recompiled
+  [2] Pink Pong                PS2 · recompiled
 
-  [0] Sair
+  [0] Exit
 ```
 
-Ao escolher, duas barras de progresso mostram o trabalho ao vivo, arquivo por
-arquivo, com **spinner**, percentual, **previsão de tempo (ETA)**, tempo total ao
-concluir e um log rolante dos arquivos sendo extraídos/reescritos/compilados embaixo
-de cada barra. **Ctrl+C** cancela e volta ao menu; na próxima execução as etapas e
-os `.o` já compilados são reaproveitados (retomada).
+(The menu labels above are shown exactly as the program prints them today.)
 
-1. **Engenharia reversa** — extração do disco (contagem e nome do arquivo),
-   identificação do executável e análise (streaming do log do analisador no PS2).
-2. **Recompilando -> XEX** — no PS1, cada `ps1_funcs_XX.cpp` virando `.o` e os
-   passos do Ninja/xsdk até gerar o `.xex`, imprimir o caminho completo e abrir o
-   Xenia sozinho; no PS2, os `.cpp` reescritos em tempo real e os passos do
-   `cmake --build` do runtime de PC.
+### Command line
 
-No PS2 já sai um **XEX de diagnóstico** do Downhill
-(`4. XEX_GAMES/downhill_diagnostico.xex`, 38.227.968 bytes na geração mais recente
-conferida em 29/12/2026 às 18:15): ele roda no Xenia e executa código recompilado,
-mas fica com **tela preta e não inicia o jogo** — sem imagem, sem som e sem
-controle (o runtime ainda não tem vídeo GS/VU1). Não é jogável; é prova de
-execução e ferramenta de depuração (o log mostra até onde o boot chegou).
-O boot já passou do `InitAlarm`/`InitThread`, do `sceSifBindRpc` (resposta
-simulada "conectado", sem IOP real), da inicialização de controle/memory card
-(`scePadInit`/`sceMcInit`, `scePadPortOpen`/`scePadGetState`/`scePadInfoMode`/
-`scePadRead` conectado ao `XamInputGetState`), da espera da biblioteca de som 989snd (respostas RPC
-simuladas em `sceSifCallRpc` para `0x75C7E0` func 1 e `0x4CAAC0` func 3, sem
-áudio), dos timers do EE (`0x10000000`/`0x10000800`/`0x10001000`/`0x10001800`) e
-da leitura real da ISO via `sceCdRead` e streaming real via
-`sceCdStStart`/`sceCdStRead` (`4. XEX_GAMES/disc.iso` é um hardlink da ISO
-original — não editar esse arquivo), imprimindo `Size of file TOC 77544`,
-`Dialog location 176333` e `controlDataSize: 4915220, sampleTableSize: 49872`.
-Após vencer o laço da syscall `0x64` em `0x001FF1C0` (`sub_001FF050`), o boot
-avançou por `sceGsResetGraph`, `sceGsSetDefDispEnv`/`DrawEnv`/`Clear`,
-`sceGsSyncV` (alternando campo), `sceMpegInit`/`sceMpegCreate`/`AddCallback`/
-`AddStrCallback`, `sceSifInitIopHeap`/`sceSifAllocIopHeap`,
-`sceCdStInit`/`Start`/`Read`, `sceMpegDemuxPssRing` e `scePadRead`. No teste de
-15 s no Xenia (`4. XEX_GAMES/downhill_diagnostico.xex.xenia.log`), **não houve
-`assert` nem salto para `0x65737361`**; o título executa o laço principal/vídeo
-de abertura até atingir o orçamento de `20.000.000` checkpoints em
-`PAROU: laco longo demais (orcamento) 0x01312D01 (ultimo alvo 0x0021DF50)`
-(registrando acessos de E/S não emulados em `0x1000xxxx` e RPCs ainda não
-simulados `0x0075C740`, `0x0075C790`, `0x004C6040`). Ou seja: **o jogo ainda não é jogável (sem rasterizador GS/VU1)**. Uma tela
-real de diagnóstico via `xsdk_gpu`/`xsdk_text` foi adicionada em
-`0. PROGRAMA/x360_runtime.cpp` para exibir PC, passos, checkpoints, estado da
-ISO, mensagens do jogo e últimos stubs: no console real usa `xsdk_present_open`,
-e no Xenia — onde `xsdk_present_open` retorna `STATUS_IO_TIMEOUT` (`0xC00000B5`)
-por causa do registrador `DC_LUT_AUTOFILL` (`0x1928`) não emulado — usa um
-fallback direto via `xsdk_gpu_swap` (`VdSwap`), confirmado no log como
-(`R360: display ok via VdSwap fallback (1280x720, present=C00000B5)`). O
-runtime agora também emula o básico de **DMAC (`VIF1`/ch1, `GIF`/ch2, `D_STAT`)**,
-**`GIF_STAT`/`VIF1_STAT`** e **`INTC_STAT`/`INTC_MASK`** com um parser inicial
-de `GIFtag` (exibido ao vivo na tela de diagnóstico); no log do Xenia os pacotes
-reais do jogo já aparecem com endianness íntegra:
-`DMA ch2 kick mode=1 tadr=0065D900` → `GIFtag addr=0065D910 nloop=22 eop=1 flg=0 nreg=1 r0=E`
-e `DMA ch2 kick mode=1 tadr=0093CA00` → `GIFtag addr=0093CA10 nloop=1 eop=1 flg=0 nreg=1 r0=E`.
-Com `sceGsSetDefDrawEnv`, `sceGsSetDefDrawEnv2` e `sceGsSetDefClear`
-implementados em `0. PROGRAMA/x360_runtime.cpp`, o decodificador `A+D`
-(`gsRegs[256]`) agora lê os 22 qwords reais do pacote `0x0065D910` (8+8+6):
-`FRAME_1`/`FRAME_2` (`0x010A0046`, `fbw=10` → 640 px), `ZBUF_1`/`ZBUF_2`,
-`XYOFFSET_1`/`XYOFFSET_2`, `SCISSOR_1`/`SCISSOR_2` (`640×224`), `PRMODECONT`,
-`COLCLAMP`, `DTHE`, `TEST_1`/`TEST_2`, `PRIM=6` (`SPRITE`), `RGBAQ` (`Q=1.0f`)
-e `XYZF2` (clear). Com a correção de `sceGsSetDefClear(p, ztest, x, y, w, h, ...)`
-e o contorno de diagnóstico em `sceMpegDemuxPssRing` (retornando `size` bytes
-consumidos; **ainda sem decoder MPEG-2/IPU**), o log do Xenia confirma:
-`GS SPRITE (0,0)-(640,224) argb=00000000` e leitura contínua do stream real
-**MPEG-2 PSS (`magic=000001BA`)** em blocos de 64 KB ciclando pelo ring buffer
-de 320 KB (`01E635D0`..`01EA35D0`), onde o scanner real de PSS confirma os
-pacotes contíguos de **vídeo (`E0`, ~4090 bytes)** e **áudio (`BD`, ~4090
-bytes)** alinhados em *packs* de 16 KB (`off=29, 4125, 8221, 12317, 16398,
-20494, 24590, 28686, 32782...`). Os próximos passos são o decoder MPEG-2/IPU
-real e saída de áudio ADS/PCM (`BD`), rasterizador GS (sprites/triângulos +
-texturas), threads do EE, VIF1/VU1 e IOP/SPU2 reais.
-Se faltar a imagem do jogo, o programa avisa o caminho esperado em `1. PS2_GAMES/`.
-
-Também funciona por linha de comando (`--no-color` opcional):
+With arguments in the terminal, it runs directly, without asking for UAC
+(`--no-color` optional). The Python code lives inside the `.cmd` itself; tests and
+utilities are also embedded in it.
 
 ```
 Recomp360.cmd --status
 Recomp360.cmd tools
-Recomp360.cmd import "caminho\jogo.iso"
+Recomp360.cmd import "path\game.iso"
 Recomp360.cmd analyze <slug>
 Recomp360.cmd recompile <slug>
 Recomp360.cmd build-runtime <slug>
@@ -131,345 +230,521 @@ Recomp360.cmd run <slug> --seconds 20
 Recomp360.cmd build-xex <slug>
 Recomp360.cmd report <slug>
 Recomp360.cmd ghidra <slug>
-Recomp360.cmd xenia [arquivo.xex]
-Recomp360.cmd jogar <slug> [--sem-build]
+Recomp360.cmd xenia [file.xex]
+Recomp360.cmd play <slug> [--no-build]
 Recomp360.cmd test
-Recomp360.cmd tool <nome> [args]
+Recomp360.cmd tool <name> [args]
 ```
 
-## Fluxo (um botão, três barras)
+## How to contribute
 
-Escolher o número do jogo executa tudo, com progresso ao vivo (spinner, %, ETA,
-log rolando dos arquivos sendo extraídos/reescritos/compilados e retomada com
-Ctrl+C reaproveitando etapas e objetos já compilados):
+Recomp360 is open source and contributions are welcome. Good ways to help:
 
-1. **Engenharia reversa** — `1. PS2_GAMES` → `2. REVERSE_ENGINEERING`
-   (extração, identificação do executável, análise).
-2. **Codigo Xbox 360** — prepara `3. XBOX360_CODE/<jogo>/` (CMakeLists, runner
-   Xenon/PowerPC, headers e fontes prontos para o xsdk; no PS2 inclui
-   `README_XBOX360.txt` explicando o que falta portar do ps2xRuntime).
-3. **Compilando -> XEX** — PS1 gera o `.xex` em `4. XEX_GAMES/` e abre no Xenia;
-   PS2 valida no PC e, no Downhill, gera e abre o XEX de diagnóstico
-   (`downhill_diagnostico.xex`, tela preta, sem imagem/som/controle).
+1. **Test a game and report honestly.** Run the pipeline on a game you own and report
+   exactly how far it got, with log lines as evidence. "It booted to X and stopped at Y"
+   is gold; "it works" without a log is not.
+2. **Pick a missing piece** from "What is still missing" above or from the stage plan
+   in `0. PROGRAM/docs/PLAN.md` (GS rasterizer, VU1, IOP/SPU2, memory card, PS1
+   GPU/CD/SPU/pad, and so on) and implement the smallest honest slice of it.
+3. **Improve documentation** so more laypeople can understand and use the project.
+4. **Review byte-order (endianness) code.** The PS2 is little-endian and the Xbox 360
+   is big-endian; several real bugs already came from that difference, and more
+   graphics/vector operations still need auditing.
 
-Abrir o `Recomp360.cmd` sem argumentos pede elevação (modo administrador/
-desenvolvedor); comandos com argumentos rodam direto, sem UAC. Imagens
-`.iso`/`.cue`+`.bin`/`.zip` soltas ou em pastas são reconhecidas.
+Ground rules (the project's principles):
 
-## Estrutura (simples)
+1. **No faking XEX files:** every `.xex` must really be compiled with the xsdk and run
+   in Xenia.
+2. **Honesty in reports:** a report only shows percentages that come from a log;
+   everything else is "not validated / pending". Never claim a game is playable without
+   proof.
+3. **One game at a time,** with a reusable runtime and tools.
+4. **Third-party tools** are registered with license and form of use in
+   `0. PROGRAM/src/external/dependencies.toml`; never copy GPL code into this project
+   without respecting its license. Check the license before copying any snippet.
+5. **No games, assets or BIOS** in the repository — ever. Bring your own.
+6. Keep the tool **deterministic and offline**: no AI, network or external service
+   dependency at runtime.
+
+## License
+
+Recomp360 is open source, released under the **MIT License**.
+
+Copyright (c) 2026 Helton Bruno da Silva Leiras (heltindev)
+
+See the [`LICENSE`](LICENSE) file in the repository root for the full license text.
+
+Third-party tools and games are **not** included in this repository and keep their own
+licenses. In particular: PS2Recomp and PCSX2 are GPL-3.0 and are used only as separate
+programs/references — no code from them is copied into Recomp360; the xsdk is MIT;
+Xenia Canary and Capstone are BSD-3-Clause; pyelftools is Public Domain; Ghidra is
+Apache-2.0. The full registry is in `0. PROGRAM/src/external/dependencies.toml` and
+`0. PROGRAM/docs/TOOLS.md`. Games, game assets and BIOS files belong to their respective
+owners and are never distributed with this project.
+
+---
+
+# Technical details / current status
+
+Everything below is the detailed technical record. It is the same honest picture as
+above, with the numbers, addresses and log evidence.
+
+## Current status in detail (29/12/2026)
+
+Besides the PS2 pipeline, there is a **PlayStation 1 engine in development** in
+`0. PROGRAM/src/engine/ps1/` (PS-X executable analysis, MIPS R3000A decoder, path/CFG
+analysis and recompilation emitter), with a per-platform router in
+`0. PROGRAM/src/engine/router.py`. On 29/12/2026 *Pong: The Next Level* (PS1) was
+recompiled (803 functions, 117.104/117.104 instructions), the boot executed in the PC
+diagnostic runner and the `.xex` generated with the xsdk **opened and executed the boot
+in Xenia Canary**, keeping the title alive. That still does **not** mean a playable
+game: PS1 GPU/CD/audio/controller emulation is missing (see "What is missing" and
+"Known errors and problems" below).
+
+On PS2 there is already a **diagnostic XEX** of Downhill
+(`4. XEX_GAMES/downhill_diagnostic.xex`, 38.227.968 bytes in the most recent generation
+checked on 29/12/2026 at 18:15): it runs in Xenia and executes recompiled code, but
+stays on a **black screen / diagnostic screen and does not start the game** — no game
+image, partial sound and partial controller (the runtime does not have full GS/VU1
+video yet). It is not playable; it is proof of execution and a debugging tool (the log
+shows how far the boot got, and a real diagnostic screen via `xsdk_gpu`/`xsdk_text` was
+added in `0. PROGRAM/x360_runtime.cpp` to display PC, steps, checkpoints, ISO status,
+game messages and the latest stubs).
+The boot has already passed `InitAlarm`/`InitThread`, `sceSifBindRpc` (simulated
+"connected" reply, no real IOP), controller/memory card initialization
+(`scePadInit`/`sceMcInit`, `scePadPortOpen`/`scePadGetState`/`scePadInfoMode`/
+`scePadRead` connected to `XamInputGetState`), the 989snd sound library wait (simulated
+RPC replies in `sceSifCallRpc` for `0x75C7E0` func 1 and `0x4CAAC0` func 3, without
+full audio), the EE timers (`0x10000000`/`0x10000800`/`0x10001000`/`0x10001800`) and
+real ISO reading via `sceCdRead` and real streaming via
+`sceCdStStart`/`sceCdStRead` (`4. XEX_GAMES/disc.iso` is a hardlink of the original
+ISO — do not edit that file), printing `Size of file TOC 77544`,
+`Dialog location 176333` and `controlDataSize: 4915220, sampleTableSize: 49872`.
+After beating the syscall `0x64` loop at `0x001FF1C0` (`sub_001FF050`), the boot
+advanced through `sceGsResetGraph`, `sceGsSetDefDispEnv`/`DrawEnv`/`Clear`,
+`sceGsSyncV` (alternating field), `sceMpegInit`/`sceMpegCreate`/`AddCallback`/
+`AddStrCallback`, `sceSifInitIopHeap`/`sceSifAllocIopHeap`,
+`sceCdStInit`/`Start`/`Read`, `sceMpegDemuxPssRing` and `scePadRead`. In the 15 s test
+in Xenia (`4. XEX_GAMES/downhill_diagnostic.xex.xenia.log`), **there was no
+`assert` and no jump to `0x65737361`**; the title executes the main/opening-video loop
+until it hits the `20.000.000` checkpoint budget at
+`PAROU: laco longo demais (orcamento) 0x01312D01 (ultimo alvo 0x0021DF50)`
+(logging unemulated I/O accesses at `0x1000xxxx` and not-yet-simulated RPCs
+`0x0075C740`, `0x0075C790`, `0x004C6040`). In other words: **the game is still not
+playable (no GS/VU1 rasterizer)**. A real diagnostic screen via
+`xsdk_gpu`/`xsdk_text` was added in `0. PROGRAM/x360_runtime.cpp` to display PC, steps,
+checkpoints, ISO status, game messages and the latest stubs: on a real console it uses
+`xsdk_present_open`, and in Xenia — where `xsdk_present_open` returns
+`STATUS_IO_TIMEOUT` (`0xC00000B5`) because of the unemulated `DC_LUT_AUTOFILL`
+(`0x1928`) register — it uses a direct fallback via `xsdk_gpu_swap` (`VdSwap`),
+confirmed in the log as
+(`R360: display ok via VdSwap fallback (1280x720, present=C00000B5)`). The
+runtime now also emulates the basics of **DMAC (`VIF1`/ch1, `GIF`/ch2, `D_STAT`)**,
+**`GIF_STAT`/`VIF1_STAT`** and **`INTC_STAT`/`INTC_MASK`** with an initial `GIFtag`
+parser (shown live on the diagnostic screen); in the Xenia log the game's real packets
+already appear with intact endianness:
+`DMA ch2 kick mode=1 tadr=0065D900` → `GIFtag addr=0065D910 nloop=22 eop=1 flg=0 nreg=1 r0=E`
+and `DMA ch2 kick mode=1 tadr=0093CA00` → `GIFtag addr=0093CA10 nloop=1 eop=1 flg=0 nreg=1 r0=E`.
+With `sceGsSetDefDrawEnv`, `sceGsSetDefDrawEnv2` and `sceGsSetDefClear`
+implemented in `0. PROGRAM/x360_runtime.cpp`, the `A+D` decoder
+(`gsRegs[256]`) now reads the 22 real qwords of packet `0x0065D910` (8+8+6):
+`FRAME_1`/`FRAME_2` (`0x010A0046`, `fbw=10` → 640 px), `ZBUF_1`/`ZBUF_2`,
+`XYOFFSET_1`/`XYOFFSET_2`, `SCISSOR_1`/`SCISSOR_2` (`640×224`), `PRMODECONT`,
+`COLCLAMP`, `DTHE`, `TEST_1`/`TEST_2`, `PRIM=6` (`SPRITE`), `RGBAQ` (`Q=1.0f`)
+and `XYZF2` (clear). With the `sceGsSetDefClear(p, ztest, x, y, w, h, ...)` fix
+and the diagnostic workaround in `sceMpegDemuxPssRing` (returning `size` bytes
+consumed; **still no MPEG-2/IPU decoder**), the Xenia log confirms:
+`GS SPRITE (0,0)-(640,224) argb=00000000` and continuous reading of the real
+**MPEG-2 PSS stream (`magic=000001BA`)** in 64 KB blocks cycling through the 320 KB
+ring buffer (`01E635D0`..`01EA35D0`), where the real PSS scanner confirms the
+contiguous **video (`E0`, ~4090 bytes)** and **audio (`BD`, ~4090
+bytes)** packets aligned in 16 KB *packs* (`off=29, 4125, 8221, 12317, 16398,
+20494, 24590, 28686, 32782...`). The `sequence_header` parser (`00 00 01 B3`)
+confirmed **MPEG-2 video `640×368` at `29.97 fps`** (`R360: PSS seq_header 640x368 fps=29.97`)
+and the `BD` audio payload header revealed **`FF A0 00 00 53 53 68 64`**
+(`SShd`, Sony Sound/ADS header embedded in the `0xA0` private stream):
+**`PCM16BE` (`fmt=0x1`), `48000 Hz`, `2 ch`, `interleave=0x200` (512 B = 256
+samples/channel, no loop)** and **`SSbd dataSize=769024`** (~4 s of stereo
+audio — aligned directly with `xsdk/audio.h`, which uses 256 samples/frame at
+48 kHz). The runtime already opens **`xsdk_audio_open`** (`R360: audio open st=00000000`
+in Xenia, importing `XAudioRegisterRenderDriverClient` /
+`XAudioSubmitRenderDriverFrame`) and sends the stereo `PCM16BE` frames to the
+audio queue with real-time cadence (`xsdk_audio_next_frame(25, ...)`):
+in the Xenia log, the whole ~4 s stream played with a **fixed 16-frame
+buffer, `silent=0` and `drop=0`** (`queued=150/300/450/600/750`,
+`played=134/284/434/584/734`, `left=3971`), showing
+`aberto/queued/played/silent/drop` live on the 1280×720 diagnostic screen.
+Right after the opening audio ends (`queued=750`, `left=3971`), the boot stops
+calling `sceMpegDemuxPssRing` and enters a synchronization loop using
+`syscall 0x44` (`WaitSema`), `0x42` (`SignalSema`), `0x2B` and `0x64`
+(no `assert`, no `0x65737361` and no `PAROU` in the 15 s test; reset writes
+to the Timer counters `0x10000000`–`0x10001800` were silenced in
+`Store32`). With the real **EE kernel semaphore table (`0x40`–`0x45`)**
+implemented in `0. PROGRAM/x360_runtime.cpp`, the Xenia log confirms the
+creation of 3 binary mutexes (`CreateSema id=1/2/3 init=1 max=1`) and the
+paired use of `WaitSema(3)`/`SignalSema(3)` in that loop. The instrumentation of
+`sceMpegAddCallback`/`sceMpegAddStrCallback` also captured the real callbacks
+registered by the game (`type=0..5` at `00239FD0`, `00239FF8`, `0023A028`,
+`0023A050`, `0023A078`, and `StrCallback` at `0022DBD8`) and confirmed that
+`sceMpegDemuxPssRing` is no longer called after `queued=750` (`demux post-740`
+does not fire). With real **`CreateThread`/`StartThread`
+(`0x20`/`0x22`)** registration, the log confirmed the game creates **2 real EE threads**
+during the opening (both `prio=1`, the same level as
+`RotateThreadReadyQueue(1)` / `syscall 0x2B`):
+`id=1 func=00221CD8 sp=00662380 sz=0x800 arg=0` and
+`id=2 func=00239D38 sp=00662B80 sz=0x4000 arg=00661258` (`sceMpeg*`). With the
+**deterministic cooperative EE scheduler** (`ExCreateThread` +
+`NtCreateEvent` passing the baton in `syscall 0x2B` / `RotateThreadReadyQueue`,
+plus `GetThreadId` `0x2F`) implemented in `0. PROGRAM/x360_runtime.cpp`,
+**both threads execute in Xenia** (`Thread id=1 executando func=00221CD8`
+and `Thread id=2 executando func=00239D38`) and thread 2 reached for the first
+time **`sceMpegGetPicture (a0=00661258 a1=215D0000 ra=00239E18)`** while keeping the
+audio continuous (`silent=0 drop=0`). The next steps are decoding MPEG-2/IPU video
+into buffer `0x015D0000` (`640×368`), a GS rasterizer
+(sprites/triangles + textures), VIF1/VU1 and real IOP/SPU2.
+If the game image is missing, the program reports the expected path in `1. PS2_GAMES/`.
+
+## Flow (one button, three bars)
+
+Choosing the game number runs everything, with live progress (spinner, %, ETA,
+scrolling log of files being extracted/rewritten/compiled and resume with
+Ctrl+C reusing steps and already-compiled objects):
+
+1. **Reverse engineering** — `1. PS2_GAMES` → `2. REVERSE_ENGINEERING`
+   (extraction, executable identification, analysis).
+2. **Xbox 360 code** — prepares `3. XBOX360_CODE/<game>/` (CMakeLists, Xenon/PowerPC
+   runner, headers and sources ready for the xsdk; on PS2 it includes
+   `README_XBOX360.txt` explaining what still needs porting from ps2xRuntime).
+3. **Compiling -> XEX** — PS1 generates the `.xex` in `4. XEX_GAMES/` and opens it in
+   Xenia; PS2 validates on PC and, for Downhill, generates and opens the diagnostic XEX
+   (`downhill_diagnostic.xex`, black/diagnostic screen, no full game image/sound/controller).
+
+Opening `Recomp360.cmd` with no arguments requests elevation (administrator/
+developer mode); commands with arguments run directly, without UAC. Loose
+`.iso`/`.cue`+`.bin`/`.zip` images or images in folders are recognized.
+
+## Structure (simple)
 
 ```
 Recomp360/
-├── Recomp360.cmd          programa inteiro (menu/CLI; código Python embutido no .cmd)
-├── requirements.txt       dependências Python opcionais
-├── 1. PS2_GAMES/             jogos (um por pasta): image/ (ISO/BIN/CUE) + disc/ (extraído)
-├── 2. REVERSE_ENGINEERING/   resultados por jogo: logs, config.toml, disc_info, backup/
-├── 3. XBOX360_CODE/          código preparado p/ Xbox 360 (CMake, runner Xenon/PowerPC, headers/fontes p/ xsdk)
-├── 4. XEX_GAMES/             destino dos .xex finais gerados
-├── 0. PROGRAMA/profiles/              perfil TOML de cada jogo (nome, plataforma, executável)
-├── 0. PROGRAMA/referencias/           material de estudo local (ex.: PSX360 1.4, só binário)
-├── 0. PROGRAMA/src/
+├── Recomp360.cmd          whole program (menu/CLI; Python code embedded in the .cmd)
+├── requirements.txt       optional Python dependencies
+├── 1. PS2_GAMES/             games (one per folder): image/ (ISO/BIN/CUE) + disc/ (extracted)
+├── 2. REVERSE_ENGINEERING/   results per game: logs, config.toml, disc_info, backup/
+├── 3. XBOX360_CODE/          code prepared for Xbox 360 (CMake, Xenon/PowerPC runner, headers/sources for xsdk)
+├── 4. XEX_GAMES/             destination of the generated final .xex files
+├── 0. PROGRAM/profiles/              TOML profile of each game (name, platform, executable)
+├── 0. PROGRAM/references/           local study material (e.g.: PSX360 1.4, binary only)
+├── 0. PROGRAM/src/
 │   ├── core/
-│   │   ├── iso_manager/ps2disc.py       ISO / BIN+CUE → extração + detecção de ELF/PS-X EXE
-│   │   └── elf_analyzer/elf_report.py   relatório ELF (pyelftools + Capstone) + recon
+│   │   ├── iso_manager/ps2disc.py       ISO / BIN+CUE → extraction + ELF/PS-X EXE detection
+│   │   └── elf_analyzer/elf_report.py   ELF report (pyelftools + Capstone) + recon
 │   ├── integrations/
-│   │   ├── ps2recomp/ps2recomp.py       WSL: analisar, recompilar, runtime PC, rodar
-│   │   └── ghidra/ghidra_export.py      Ghidra headless + DumpInfo.java (CSV de funções)
-│   ├── runtime/                         (a construir: EE, VU, GS, IOP, SPU2, host x360)
-│   ├── compiler/                        (xsdk já validado; LLVM adiado)
-│   └── external/dependencies.toml       registro de ferramentas, licenças e status
-└── 0. PROGRAMA/docs/                  PLANO.md, ARQUITETURA.md, DECISAO.md, FERRAMENTAS.md
+│   │   ├── ps2recomp/ps2recomp.py       WSL: analyze, recompile, PC runtime, run
+│   │   └── ghidra/ghidra_export.py      headless Ghidra + DumpInfo.java (function CSV)
+│   ├── runtime/                         (to build: EE, VU, GS, IOP, SPU2, host x360)
+│   ├── compiler/                        (xsdk already validated; LLVM postponed)
+│   └── external/dependencies.toml       registry of tools, licenses and status
+└── 0. PROGRAM/docs/                  PLAN.md, ARCHITECTURE.md, DECISION.md, TOOLS.md
 ```
 
-Pastas por jogo:
+Per-game folders:
 
 ```
 1. PS2_GAMES/<slug>/
-├── image/     imagem original (.iso, .cue+.bin, .zip) — o que você baixou
-├── disc/      arquivos extraídos (ELF + assets) — é o que o runtime enxerga
-└── README.md  notas do jogo
+├── image/     original image (.iso, .cue+.bin, .zip) — what you downloaded
+├── disc/      extracted files (ELF + assets) — what the runtime sees
+└── README.md  game notes
 ```
 
 ## Pipeline
 
 ```
-ISO/CUE/ZIP PS2
-  │  [ps2disc.py]  extrai imagem e arquivos, acha SYSTEM.CNF → ELF
+PS2 ISO/CUE/ZIP
+  │  [ps2disc.py]  extracts image and files, finds SYSTEM.CNF → ELF
   ▼
-ELF PS2 (MIPS R5900)
-  │  [elf_report.py + ps2_analyzer via WSL/PS2Recomp]  relatório, stubs SCE, config.toml
+PS2 ELF (MIPS R5900)
+  │  [elf_report.py + ps2_analyzer via WSL/PS2Recomp]  report, SCE stubs, config.toml
   ▼
-Recompilação
-  │  [ps2_recomp via WSL/PS2Recomp]  MIPS R5900 → C++ (por função)
+Recompilation
+  │  [ps2_recomp via WSL/PS2Recomp]  MIPS R5900 → C++ (per function)
   ▼
-Runtime de compatibilidade
-  │  [ps2xRuntime]  memória EE, syscalls, GS/VU/SPU2/IOP (básico no PS2Recomp)
+Compatibility runtime
+  │  [ps2xRuntime]  EE memory, syscalls, GS/VU/SPU2/IOP (basic in PS2Recomp)
   ▼
 Xbox 360
-  │  [xsdk]  powerpc-xsdk-elf → .xex   ← pipeline validado com hello.xex
+  │  [xsdk]  powerpc-xsdk-elf → .xex   ← pipeline validated with hello.xex
   ▼
-Xenia Canary (teste)
+Xenia Canary (test)
 ```
 
-Pipeline PS1 (engine própria, sem PS2Recomp):
+PS1 pipeline (own engine, without PS2Recomp):
 
 ```
-BIN/CUE/ISO PS1
-  │  [ps2disc.py]  extrai arquivos, acha SYSTEM.CNF → PS-X EXE
+PS1 BIN/CUE/ISO
+  │  [ps2disc.py]  extracts files, finds SYSTEM.CNF → PS-X EXE
   ▼
 PS-X EXE (MIPS R3000A)
-  │  [src/engine/ps1/]  análise, CFG, recompilação MIPS → C++ por função
+  │  [src/engine/ps1/]  analysis, CFG, MIPS → C++ recompilation per function
   ▼
-Runtime PS1 (HLE de BIOS)
-  │  runner PC de diagnóstico (build-runtime/run) e runner Xbox 360 (build-xex)
+PS1 runtime (BIOS HLE)
+  │  PC diagnostic runner (build-runtime/run) and Xbox 360 runner (build-xex)
   ▼
 Xbox 360
-  │  [xsdk]  powerpc-xsdk-elf → .xex   ← Pong: boot executa no Xenia
+  │  [xsdk]  powerpc-xsdk-elf → .xex   ← Pong: boot executes in Xenia
   ▼
-Xenia Canary (teste)                  ← falta GPU/CD/SPU/controle do PS1 p/ jogar
+Xenia Canary (test)                  ← PS1 GPU/CD/SPU/controller still missing to play
 ```
 
-## Status atual (29/12/2026)
+## Status table (29/12/2026)
 
-| Etapa | Status |
+| Stage | Status |
 |---|---|
-| Menu de um botão + progresso ao vivo (spinner/ETA/log, retomada com Ctrl+C) + modo admin/dev | ✅ tudo dentro do `Recomp360.cmd` (testes/utilitários embutidos, `test` 10/10); pastas numeradas `0. PROGRAMA/`, `1. PS2_GAMES/`, `2. REVERSE_ENGINEERING/`, `3. XBOX360_CODE/`, `4. XEX_GAMES/` |
-| Toolchain xsdk → XEX → Xenia | ✅ `hello.xex` de exemplo do xsdk carregou e rodou no Xenia Canary (validado em 29/12/2026) |
-| Extração de discos | ✅ ISO e BIN/CUE (2352) → ISO → arquivos (Pong: 148 arq.; DD já extraído) |
-| Análise ELF (PS2Recomp) no Downhill Domination | ✅ 127 stubs SCE, 243 sem handler, 1 jump table |
-| Recompilação Downhill Domination | ✅ 5.248/5.373 funções (97,7%) → 90 MB de C++, 0 falhas |
-| Runtime PC (`ps2EntryRunner`) | ✅ gerado para o Downhill Domination (Demo) em 29/12/2026 (`2. REVERSE_ENGINEERING/Downhill Domination (USA) (Demo)/bin/ps2EntryRunner`, 48.981.872 bytes); menu mostra "runtime PC pronto" |
-| XEX de diagnóstico PS2 (Downhill) | ⚠️ `4. XEX_GAMES/downhill_diagnostico.xex` (38.227.968 bytes, 29/12/2026 18:02): roda no Xenia, acha o entry `0x0010A008` e executa código recompilado, mas fica com **tela preta e não inicia o jogo** (sem imagem/som/controle; Back sai). Primeira versão travava em laço no começo (`pc=0x0010A12C`, limpeza de BSS) após acesso a `FFFFFFF0`; causa provada: `_mm_extract_epi32(v,0)` no big-endian devolve a metade alta do registrador de 128 bits — corrigido na reescrita (índice `i^1`, acessos 16/32/64 com byteswap e 128 bits por metades de 64 little-endian). Depois o boot passou do BSS e fez `SetupThread`/`SetupHeap`, mas travava em laço chamando a syscall `0x83` (FindAddress); o runtime passou a manter a tabela de syscalls do EE na RDRAM (`SetSyscall` `0x74` instala as rotinas do próprio jogo, que são chamadas de volta). Depois o boot chamava o stub `InitAlarm` e encerrava em `pc=0x00000000`; causa provada: `getRegU32` lia a metade errada do registrador no big-endian e devolvia 0 como endereço de retorno — corrigido em `x360_build.py`, ajustando as leituras de 32 bits em todo o código reescrito (backup `x360_build.py.antes_lanes.bak` no PC; outras operações de 32 bits gráficas/vetoriais podem ter o mesmo problema e ainda não foram revisadas). Depois (29/12/2026) o boot passou do `InitAlarm`/`InitThread` e da syscall sem função, do `sceSifBindRpc` com resposta simulada "conectado" (sem IOP real; `client->server` no offset 36), de `scePadInit`/`sceMcInit` (stubs) e da espera da biblioteca de som 989snd com respostas RPC simuladas (versão 3.0 devolvida ao cliente `0x75C7E0` função 1 e buffer de retorno marcado com `-1` no início/fim; sem áudio). `write`/`memset`/`memcpy`/`memmove` funcionam no runtime e as mensagens do próprio jogo aparecem no log. O `sceCdRead` lê setores da ISO de verdade (`game:\\disc.iso`; `4. XEX_GAMES/disc.iso` é hardlink da ISO original, não editar) e o jogo imprime `Size of file TOC 77544` (índice de arquivos de 0 para 77.544 bytes). Bloqueio relatado: **assert interno repetido e salto para `0x65737361`** (letras de texto = memória corrompida), sem a instrumentação inicial capturar quem chama o assert; instrumentação reforçada em `x360_runtime.cpp` (dump da pilha no primeiro `assertion` e `R360: assert chamado` no alvo `0x252778`). No log mais recente conferido (29/12/2026 18:02, XEX de 38.227.968 bytes) não há assert: lê setores, imprime `Dialog location 176333` e `controlDataSize: 4915220, sampleTableSize: 49872` e para por orçamento em laço da syscall `0x64` (`a1=3`), `PAROU: laco longo demais (orcamento) 0x01312D01 (ultimo alvo 0x002582A0)`, `fim, pc=0x001FF1C0` — **tela preta, não inicia o jogo**, sem vídeo/som/controle. Geração pelo menu (um botão) ou `Recomp360.cmd x360 [build|link]` (os scripts `x360_build.py`/`x360_xex.py` e os demais `.py` vivem embutidos no `Recomp360.cmd`): SIMDe traduz o SIMD x86, a reescrita ajusta os bytes e o xsdk compila os 169 lotes para PowerPC sem erro; objetos em `/root/x360probe/obj` no WSL. Log: `4. XEX_GAMES/downhill_diagnostico.xex.xenia.log` |
-| Teste do jogo no PC (WSLg) | 🔜 primeira execução (opção [6] Rodar no PC); o jogo ainda não foi executado |
-| Runtime PS2 no Xbox 360 (xsdk) | 🔜 |
-| Pong PS1 recompilado | ✅ 804 funções, 117.081/117.081 instruções (com a entrada extra `0x800d66b4`); polling identificado: lê GPUSTAT `0x1F801814` e Timer0 `0x1F801110` milhões de vezes recebendo 0. Corrigidos espelhamento da RAM (pilha em `0x807fffxx` se perdia), GPUSTAT com bits de pronto e timers contando; reteste do boot pendente (imagem do Pong ausente de `1. PS2_GAMES/` em 29/12/2026) |
-| Build de desenvolvimento PS2 (PC) | ✅ LTO desligado no dev (`PS2X_ENABLE_LTO=OFF`): o link com `-flto=auto` (16 processos) estourou a RAM do WSL (7 GB) e falhou. LTO continua disponível para release ligando a opção de volta. **Correção de lentidão (29/12/2026):** o `register_functions.cpp` é um construtor gigante (~62 mil linhas) que era compilado dentro do unity com `-O3` e prendia o fim do build sozinho num núcleo por 7 min ou mais; agora compila separado com `-O0` (só preenche a tabela de funções na inicialização, sem afetar o desempenho do jogo). A mudança está em `0. PROGRAMA/src/integrations/ps2recomp/ps2recomp.py` e o programa acrescenta o ajuste (`RECOMP360_FAST_REGISTER`) ao `CMakeLists.txt` do PS2Recomp no próximo build de cada instalação. Medições no Downhill Domination (Demo): build completo ~18 min → **6 min 10 s**; rodar de novo sem mudanças: **8 s**; `register_functions.cpp`: 7+ min → **7 s** |
-| Velocidade da reescrita | ✅ compilação PS1 em paralelo (antes serial), jobs até 8 (`RECOMP360_JOBS`), cópia do C++ gerado em um processo só, header embutido/CMakeLists só reescritos se mudarem (ninja incremental de verdade) |
-| Pink Pong no PC (pilha de callbacks) | ⚠️ erro `EE invocation stack space exhausted` após o `SetupHeap`; causa provável: a pilha principal do jogo cobre a janela de callbacks (1 MB no topo da RAM) e `reserveAsyncCallbackStack` retorna 0. Correção defensiva aplicada no PS2Recomp do WSL (estende a janela para baixo sem invadir o heap, com log `[asyncstack]`; backup/diff em `/root/recomp360/backup/`), **ainda não provada** porque a imagem/ELF do Pink Pong não estava em `1. PS2_GAMES/` no reteste de 29/12/2026 |
-| Pong PS1 no Xenia | ✅ o `.xex` gerado com `build-xex` (7.557.120 bytes) carregou e executou o boot no Xenia Canary mantendo o título vivo; ⚠️ esse arquivo não está mais no PC (`4. XEX_GAMES/` vazia em 29/12/2026) e precisa ser gerado de novo quando a imagem do Pong voltar; ❌ ainda não é jogável (GPU/CD/áudio do PS1 não emulados; no Xenia o `xsdk_present_open` falha por falta de display controller) |
+| One-button menu + live progress (spinner/ETA/log, resume with Ctrl+C) + admin/dev mode | ✅ everything inside `Recomp360.cmd` (embedded tests/utilities, `test` 10/10); numbered folders `0. PROGRAM/`, `1. PS2_GAMES/`, `2. REVERSE_ENGINEERING/`, `3. XBOX360_CODE/`, `4. XEX_GAMES/` |
+| xsdk → XEX → Xenia toolchain | ✅ the xsdk sample `hello.xex` loaded and ran in Xenia Canary (validated on 29/12/2026) |
+| Disc extraction | ✅ ISO and BIN/CUE (2352) → ISO → files (Pong: 148 files; DD already extracted) |
+| ELF analysis (PS2Recomp) on Downhill Domination | ✅ 127 SCE stubs, 243 without handler, 1 jump table |
+| Downhill Domination recompilation | ✅ 5.248/5.373 functions (97,7%) → 90 MB of C++, 0 failures |
+| PC runtime (`ps2EntryRunner`) | ✅ generated for Downhill Domination (Demo) on 29/12/2026 (`2. REVERSE_ENGINEERING/Downhill Domination (USA) (Demo)/bin/ps2EntryRunner`, 48.981.872 bytes); menu shows "PC runtime ready" |
+| PS2 diagnostic XEX (Downhill) | ⚠️ `4. XEX_GAMES/downhill_diagnostic.xex` (38.227.968 bytes, 29/12/2026 18:02): runs in Xenia, finds entry `0x0010A008` and executes recompiled code, but stays on a **black screen and does not start the game** (no full image/sound/controller; Back exits). The first version froze in a loop at the start (`pc=0x0010A12C`, BSS clearing) after accessing `FFFFFFF0`; proven cause: `_mm_extract_epi32(v,0)` on big-endian returns the high half of the 128-bit register — fixed in the rewrite (index `i^1`, 16/32/64 accesses with byteswap and 128-bit via little-endian 64-bit halves). Then the boot passed BSS and did `SetupThread`/`SetupHeap`, but froze in a loop calling syscall `0x83` (FindAddress); the runtime started keeping the EE syscall table in RDRAM (`SetSyscall` `0x74` installs the game's own routines, which are called back). Then the boot called the `InitAlarm` stub and ended at `pc=0x00000000`; proven cause: `getRegU32` read the wrong register half on big-endian and returned 0 as the return address — fixed in `x360_build.py`, adjusting the 32-bit reads across all rewritten code (backup `x360_build.py.antes_lanes.bak` on the PC; other 32-bit graphics/vector operations may have the same problem and have not yet been reviewed). Then (29/12/2026) the boot passed `InitAlarm`/`InitThread` and the functionless syscall, `sceSifBindRpc` with a simulated "connected" reply (no real IOP; `client->server` at offset 36), `scePadInit`/`sceMcInit` (stubs) and the 989snd sound library wait with simulated RPC replies (version 3.0 returned to client `0x75C7E0` function 1 and a return buffer marked with `-1` at the start/end; no full audio). `write`/`memset`/`memcpy`/`memmove` work in the runtime and the game's own messages appear in the log. `sceCdRead` reads ISO sectors for real (`game:\\disc.iso`; `4. XEX_GAMES/disc.iso` is a hardlink of the original ISO, do not edit) and the game prints `Size of file TOC 77544` (file index from 0 to 77.544 bytes). Reported blocker: **repeated internal assert and jump to `0x65737361`** (text letters = corrupted memory), without the initial instrumentation capturing who calls the assert; instrumentation strengthened in `x360_runtime.cpp` (stack dump on the first `assertion` and `R360: assert chamado` at target `0x252778`). In the most recent log checked (29/12/2026 18:02, XEX of 38.227.968 bytes) there is no assert: it reads sectors, prints `Dialog location 176333` and `controlDataSize: 4915220, sampleTableSize: 49872` and stops on budget in a syscall `0x64` loop (`a1=3`), `PAROU: laco longo demais (orcamento) 0x01312D01 (ultimo alvo 0x002582A0)`, `fim, pc=0x001FF1C0` — **black screen, does not start the game**, no full video/sound/controller. Later progress (diagnostic screen, DMAC/GIF parsing, opening audio, semaphores and EE threads) is described in "Current status in detail" above. Generation via the menu (one button) or `Recomp360.cmd x360 [build|link]` (the `x360_build.py`/`x360_xex.py` scripts and the other `.py` files live embedded in `Recomp360.cmd`): SIMDe translates x86 SIMD, the rewrite adjusts the bytes and the xsdk compiles the 169 batches for PowerPC with no error; objects in `/root/x360probe/obj` in WSL. Log: `4. XEX_GAMES/downhill_diagnostic.xex.xenia.log` |
+| Game test on PC (WSLg) | 🔜 first run (option [6] Run on PC); the game has not been run yet — note: a later record says the PC runtime already ran the 20 s test without exiting on its own, apparently waiting for the opening MPEG video (see checklist below) |
+| PS2 runtime on Xbox 360 (xsdk) | 🔜 in progress: diagnostic XEX runs recompiled code (above); full GS/VU1 video, IOP/SPU2, controller and memory card are not done |
+| Pong PS1 recompiled | ✅ 804 functions, 117.081/117.081 instructions (with the extra entry `0x800d66b4`); polling identified: reads GPUSTAT `0x1F801814` and Timer0 `0x1F801110` millions of times receiving 0. RAM mirroring (stack at `0x807fffxx` was being lost), GPUSTAT ready bits and counting timers fixed; boot retest pending (Pong image missing from `1. PS2_GAMES/` on 29/12/2026) |
+| PS2 development build (PC) | ✅ LTO off in dev (`PS2X_ENABLE_LTO=OFF`): linking with `-flto=auto` (16 processes) blew up WSL RAM (7 GB) and failed. LTO remains available for release by turning the option back on. **Slowness fix (29/12/2026):** `register_functions.cpp` is a giant constructor (~62 thousand lines) that was compiled inside the unity build with `-O3` and held up the end of the build alone on one core for 7 min or more; it now compiles separately with `-O0` (it only fills the function table at startup, without affecting game performance). The change is in `0. PROGRAM/src/integrations/ps2recomp/ps2recomp.py` and the program adds the adjustment (`RECOMP360_FAST_REGISTER`) to PS2Recomp's `CMakeLists.txt` on the next build of each installation. Measurements on Downhill Domination (Demo): full build ~18 min → **6 min 10 s**; running again with no changes: **8 s**; `register_functions.cpp`: 7+ min → **7 s** |
+| Rewrite speed | ✅ PS1 compilation in parallel (previously serial), up to 8 jobs (`RECOMP360_JOBS`), generated C++ copy in a single process, embedded header/CMakeLists only rewritten if they change (true incremental ninja) |
+| Pink Pong on PC (callback stack) | ⚠️ `EE invocation stack space exhausted` error after `SetupHeap`; probable cause: the game's main stack covers the callback window (1 MB at the top of RAM) and `reserveAsyncCallbackStack` returns 0. Defensive fix applied in WSL PS2Recomp (extends the window downward without invading the heap, with `[asyncstack]` log; backup/diff in `/root/recomp360/backup/`), **not yet proven** because the Pink Pong image/ELF was not in `1. PS2_GAMES/` at the 29/12/2026 retest |
+| Pong PS1 in Xenia | ✅ the `.xex` generated with `build-xex` (7.557.120 bytes) loaded and executed the boot in Xenia Canary keeping the title alive; ⚠️ that file is no longer on the PC (`4. XEX_GAMES/` empty on 29/12/2026) and needs to be generated again when the Pong image returns; ❌ still not playable (PS1 GPU/CD/audio not emulated; in Xenia `xsdk_present_open` fails for lack of a display controller) |
 
-### Jogos
+### Games
 
-- **Pink Pong (Europe)** — PS2, `SLES_525.19` (ELF R5900, PAL, 1.612.984 bytes).
-  Importado e recompilado em 29/12/2026: análise com 274 stubs SCE, 349 funções de
-  biblioteca sem handler, 1 jump table; recompilação 3.014/3.221 funções (93,6%),
-  265 stubs, 0 falhas de decodificação, 51 MB de C++ no WSL. Próximo bloqueio:
-  compilar/rodar o runtime PC e depois o runtime Xbox 360/XEX.
-- **Downhill Domination (USA)** — PS2, `SCUS_971.77` (ELF R5900). Recompilado.
-- **Pong: The Next Level (USA)** — ⚠️ **é a versão de PlayStation 1** (`SLUS_808.89`, `PS-X EXE`,
-  R3000A; `BOOT=cdrom:\slus_808.89;1`). O PS2Recomp rejeita (`Failed to parse ELF file`).
-  Pong: The Next Level nunca foi lançado para PS2 (plataformas: PS1, Windows, GBC, Mac).
-  A importação/extração funciona, mas não dá para recompilar com o pipeline PS2;
-  ele usa a engine PS1 própria (`0. PROGRAMA/src/engine/ps1/`). Gerar o XEX:
-  `Recomp360.cmd recompile pong_the_next_level`, depois
+- **Pink Pong (Europe)** — PS2, `SLES_525.19` (R5900 ELF, PAL, 1.612.984 bytes).
+  Imported and recompiled on 29/12/2026: analysis with 274 SCE stubs, 349 library
+  functions without handler, 1 jump table; recompilation 3.014/3.221 functions (93,6%),
+  265 stubs, 0 decode failures, 51 MB of C++ in WSL. Next blocker:
+  compile/run the PC runtime and then the Xbox 360/XEX runtime.
+- **Downhill Domination (USA)** — PS2, `SCUS_971.77` (R5900 ELF). Recompiled.
+- **Pong: The Next Level (USA)** — ⚠️ **it is the PlayStation 1 version** (`SLUS_808.89`, `PS-X EXE`,
+  R3000A; `BOOT=cdrom:\slus_808.89;1`). PS2Recomp rejects it (`Failed to parse ELF file`).
+  Pong: The Next Level was never released for PS2 (platforms: PS1, Windows, GBC, Mac).
+  Import/extraction works, but it cannot be recompiled with the PS2 pipeline;
+  it uses the project's own PS1 engine (`0. PROGRAM/src/engine/ps1/`). Generate the XEX:
+  `Recomp360.cmd recompile pong_the_next_level`, then
   `Recomp360.cmd build-xex pong_the_next_level` →
-  o `.xex` final em `4. XEX_GAMES/` (caminho impresso pelo programa), compilando de `3. XBOX360_CODE/<jogo>/`.
-  Em 29/12/2026 a imagem do Pong está ausente de `1. PS2_GAMES/`, então ele não aparece no menu.
+  the final `.xex` in `4. XEX_GAMES/` (path printed by the program), compiling from `3. XBOX360_CODE/<game>/`.
+  On 29/12/2026 the Pong image is missing from `1. PS2_GAMES/`, so it does not appear in the menu.
 
-## O que falta para o programa funcionar
+## What is missing for the program to work (detailed checklist)
 
-Resumo honesto: o Recomp360 já **recompilou** o Pong (PS1) e o `.xex` **abriu e executou
-o boot no Xenia**, mas o jogo ainda **não é jogável**, a imagem dele precisa voltar
-para `1. PS2_GAMES/` e o Downhill Domination (PS2)
-já executou no PC e no XEX de diagnóstico do Xenia (tela preta, lendo o disco), mas ainda **não é jogável** em nenhum dos dois. Em ordem de prioridade, falta:
+Honest summary: Recomp360 has already **recompiled** Pong (PS1) and the `.xex` **opened
+and executed the boot in Xenia**, but the game is still **not playable**, its image
+needs to return to `1. PS2_GAMES/`, and Downhill Domination (PS2)
+has already executed on PC and in the Xenia diagnostic XEX (black/diagnostic screen,
+reading the disc, opening audio playing), but is still **not playable** on either. In
+priority order, what is missing:
 
-### 1. Pong (PS1) jogável no Xenia/Xbox 360 — bloqueio atual
-- [x] **Identificar o polling em `0x800ded88`** (29/12/2026): instrumentação MMIO
-      mostrou leitura de GPUSTAT (`0x1F801814`, 3,29 milhões de vezes) e do contador
-      do Timer0 (`0x1F801110`, 6,58 milhões), sempre 0; e a pilha em `0x807fffxx`
-      caía fora da RAM (faltava o espelhamento de 2 MB). Correções aplicadas:
-      espelhamento, GPUSTAT pronto (`0x1C000000`), timers contando, I_STAT/I_MASK/
-      DMA/CD/SPU armazenados e registrados. Falta retestar o boot (imagem do Pong
-      ausente de `1. PS2_GAMES/` nesta data) e seguir o ciclo de handlers/extra entries.
-- [ ] **Destravar o polling em `0x800ded88`**: identificar o que o loop lê (GPUSTAT
-      `0x1F801814`, IRQ `0x1F801070`, CD `0x1F801800`, timers `0x1F80110x` ou variável
-      de VSync em RAM) e responder como o hardware responderia.
-- [ ] **VBlank a 60 Hz + interrupções (IRQ)**: gerar o VBlank e executar o handler que
-      o jogo registrou via `HookEntryInt`.
-- [ ] **GPU do PS1**: registradores GP0/GP1, DMA, VRAM 1024×512, desenho de
-      polígonos/sprites; começar só com os comandos que o Pong usar, logando os
-      desconhecidos. Validar salvando a VRAM em PNG no PC.
-- [x] **Teste de tela mínimo** (29/12/2026): `0. PROGRAMA/src/compiler/screen_test.cpp` →
-      o `screen_test.xex` de teste provou que no Xenia Canary
-      `xsdk_splash_show` e `xsdk_present_open` falham com `0xc00000b5`
-      (`gpu_open` OK) — sem display controller, como dizem os docs do xsdk
-      (GETTING_STARTED, seção 9). O caminho xsdk present só pinta em console
-      real; no Xenia seria preciso vulkan4xenon (não instalado no WSL) ou
-      outro caminho. Runner X360 já chama splash antes do present, igual ao
-      hello do xsdk.
-- [ ] **Imagem na tela do Xenia**: hoje o `xsdk_present_open` falha no Xenia Canary
-      (`0xc00000b5`, sem display controller). Falta um caminho de apresentação que
-      funcione ali (estudar o `hello.xex` do xsdk e o vulkan4xenon do cuphead360);
-      sem isso, mesmo com GPU emulada, nada aparece no Xenia.
-- [ ] **CD-ROM**: ler setores direto do BIN/CUE (os arquivos extraídos perdem a
-      posição LBA que o jogo pode pedir) e responder aos comandos que o Pong usar.
-- [ ] **Controle (pad)**: mapear o controle do Xbox 360 para o pad do PS1 (SIO).
-- [ ] **Áudio (SPU)**: no começo um stub que aceita os comandos; som de verdade depois.
-- [ ] **Saltos indiretos automáticos**: hoje destinos novos entram na mão em
-      `extra_entries.json`. Falta um fallback (interpretador R3000A pequeno) que
-      execute o destino não recompilado e anote o endereço para o próximo build.
-- [ ] **Evitar `rldic`**: 43 instruções que o Xenia pula; ajustar geração de código/
-      flags (tipos de 32 bits) e conferir com `objdump`.
-- [ ] **Testar em console real** (RGH/JTAG): até hoje só Xenia Canary.
+### 1. Pong (PS1) playable in Xenia/Xbox 360 — current blocker
+- [x] **Identify the polling at `0x800ded88`** (29/12/2026): MMIO instrumentation
+      showed reads of GPUSTAT (`0x1F801814`, 3,29 million times) and the Timer0 counter
+      (`0x1F801110`, 6,58 million), always 0; and the stack at `0x807fffxx`
+      fell outside RAM (the 2 MB mirroring was missing). Fixes applied:
+      mirroring, ready GPUSTAT (`0x1C000000`), counting timers, I_STAT/I_MASK/
+      DMA/CD/SPU stored and logged. Boot retest still needed (Pong image
+      missing from `1. PS2_GAMES/` on this date) and then continue the handlers/extra entries cycle.
+- [ ] **Unblock the polling at `0x800ded88`**: identify what the loop reads (GPUSTAT
+      `0x1F801814`, IRQ `0x1F801070`, CD `0x1F801800`, timers `0x1F80110x` or a VSync
+      variable in RAM) and reply as the hardware would.
+- [ ] **60 Hz VBlank + interrupts (IRQ)**: generate VBlank and execute the handler the
+      game registered via `HookEntryInt`.
+- [ ] **PS1 GPU**: GP0/GP1 registers, DMA, 1024×512 VRAM, polygon/sprite drawing;
+      start only with the commands Pong uses, logging the unknown ones. Validate by
+      saving VRAM as PNG on PC.
+- [x] **Minimal screen test** (29/12/2026): `0. PROGRAM/src/compiler/screen_test.cpp` →
+      the test `screen_test.xex` proved that in Xenia Canary
+      `xsdk_splash_show` and `xsdk_present_open` fail with `0xc00000b5`
+      (`gpu_open` OK) — no display controller, as the xsdk docs say
+      (GETTING_STARTED, section 9). The xsdk present path only paints on a real
+      console; in Xenia vulkan4xenon would be needed (not installed in WSL) or
+      another path. The X360 runner already calls splash before present, like the
+      xsdk hello.
+- [ ] **Image on the Xenia screen**: today `xsdk_present_open` fails in Xenia Canary
+      (`0xc00000b5`, no display controller). A presentation path that works there is
+      missing (study the xsdk `hello.xex` and cuphead360's vulkan4xenon);
+      without it, even with an emulated GPU, nothing appears in Xenia. (Note: for the
+      PS2 diagnostic XEX, a direct `xsdk_gpu_swap`/`VdSwap` fallback already shows the
+      diagnostic screen in Xenia — see "Current status in detail".)
+- [ ] **CD-ROM**: read sectors directly from BIN/CUE (extracted files lose the
+      LBA position the game may request) and reply to the commands Pong uses.
+- [ ] **Controller (pad)**: map the Xbox 360 controller to the PS1 pad (SIO).
+- [ ] **Audio (SPU)**: at first a stub that accepts the commands; real sound later.
+- [ ] **Automatic indirect jumps**: today new destinations enter by hand in
+      `extra_entries.json`. A fallback is missing (small R3000A interpreter) that
+      executes the non-recompiled destination and notes the address for the next build.
+- [ ] **Avoid `rldic`**: 43 instructions that Xenia skips; adjust code generation/
+      flags (32-bit types) and check with `objdump`.
+- [ ] **Test on a real console** (RGH/JTAG): so far only Xenia Canary.
 
-### 2. Downhill Domination (PS2) rodando
-- [x] Terminar o link do runtime PC (`ps2EntryRunner`) sem LTO e com o
-      `register_functions.cpp` em `-O0` (build completo da Demo em 6 min 10 s).
-- [x] **Primeira execução no PC** (WSLg): o jogo rodou os 20 s do teste sem encerrar
-      sozinho (`EXIT=124` é o timeout do teste), aparentemente esperando o vídeo
-      MPEG de abertura (decodificador sem dados, `sawInput=0`); contorno possível:
-      pular o vídeo quando nenhum dado chegar, para tentar chegar ao menu.
-- [x] XEX de diagnóstico no Xenia executando código recompilado, lendo o disco
-      (`sceCdRead`, TOC de 77.544 bytes) e passando das esperas de RPC/som com
-      respostas simuladas (tela preta, sem vídeo/som/controle).
-- [ ] **Corrigir o assert/memória corrompida** (assert repetido e salto para
-      `0x65737361`) e/ou o laço atual da syscall `0x64`: registrar endereços de
-      retorno direto da pilha do jogo, achar quem chama o assert e corrigir a
-      causa, sem contorno que esconda o erro.
-- [ ] Implementar os stubs SCE que forem realmente chamados (controle, memory
-      card, threads e o restante do IOP; logar cada um e implementar só os que
-      aparecerem). As respostas RPC simuladas (sceSifBindRpc/989snd) são contorno
-      específico deste jogo, não IOP de verdade.
-- [ ] Portar o vídeo (GS/VU1) e o restante do runtime PS2 para o Xbox 360 (xsdk):
-      EE/VU/GS/IOP/SPU2, gráfico, som e controle. Sem GS/VU1 a tela continua preta;
-      essa é a maior parte do trabalho.
+### 2. Downhill Domination (PS2) running
+- [x] Finish linking the PC runtime (`ps2EntryRunner`) without LTO and with
+      `register_functions.cpp` at `-O0` (full Demo build in 6 min 10 s).
+- [x] **First run on PC** (WSLg): the game ran the 20 s test without exiting
+      on its own (`EXIT=124` is the test timeout), apparently waiting for the opening
+      MPEG video (decoder with no data, `sawInput=0`); possible workaround:
+      skip the video when no data arrives, to try to reach the menu.
+- [x] Diagnostic XEX in Xenia executing recompiled code, reading the disc
+      (`sceCdRead`, 77.544-byte TOC) and passing the RPC/sound waits with
+      simulated replies (black/diagnostic screen, no full video/sound/controller).
+- [ ] **Fix the assert/corrupted memory** (repeated assert and jump to
+      `0x65737361`) and/or the current syscall `0x64` loop: record return
+      addresses directly from the game stack, find who calls the assert and fix the
+      cause, without a workaround that hides the error.
+- [ ] Implement the SCE stubs that are actually called (controller, memory
+      card, threads and the rest of the IOP; log each one and implement only those that
+      appear). The simulated RPC replies (sceSifBindRpc/989snd) are a workaround
+      specific to this game, not a real IOP.
+- [ ] Port video (GS/VU1) and the rest of the PS2 runtime to the Xbox 360 (xsdk):
+      EE/VU/GS/IOP/SPU2, graphics, sound and controller. Without GS/VU1 the screen
+      stays black/diagnostic-only; that is the biggest part of the work.
 
-### Plano de etapas até o jogo rodar (Downhill, PS2 → Xbox 360)
+### Stage plan until the game runs (Downhill, PS2 → Xbox 360)
 
-Resumo do plano registrado em `0. PROGRAMA/docs/PLANO.md` (29/12/2026), do XEX
-de diagnóstico até o jogo rodar de verdade:
+Summary of the plan recorded in `0. PROGRAM/docs/PLAN.md` (29/12/2026), from the
+diagnostic XEX to the game actually running:
 
-1. **Boot/kernel EE:** auditar byteswap 32/64/128 vetorial/gráfico; completar
-   registradores EE `0x1000xxxx` (timers, `INTC`/VBlank p/ `sceGsSyncV`,
-   `DMAC` livre/ocupado); threads/semáforos reais
+1. **EE boot/kernel:** audit 32/64/128-bit vector/graphics byteswap; complete
+   EE registers `0x1000xxxx` (timers, `INTC`/VBlank for `sceGsSyncV`,
+   `DMAC` free/busy); real threads/semaphores
    (`CreateThread`/`StartThread`/`WakeupThread`/`SleepThread`/`CreateSema`/
    `WaitSema`/`SignalSema`).
-2. **Vídeo de abertura:** streaming `sceCdSt*` completo (ring buffer/seek/EOF)
-   e `sceMpeg*` (demux PSS + decoder, ou bypass honesto de diagnóstico antes
-   do decoder MPEG-2/IPU).
-3. **Gráficos DMA → GIF → GS:** parser DMA (GIF ch2/VIF1 ch1, tags
-   `cnt`/`ref`/`next`/`call`/`ret`/`end`), parser GIF
-   (`PACKED`/`REGLIST`/`IMAGE`, registradores GS) e rasterizador GS mínimo no
-   xsdk (sprites 2D/triângulos flat/texturas; depois UV/alpha/scissor/
-   z-buffer/CLUT; `xsdk_present` no console, `xsdk_gpu_swap` no Xenia).
-4. **Geometria VIF1 + VU1:** parser VIF1 (`UNPACK`/`STCYCL`/`STMOD`/`MSCAL`/
-   `MSCNT`/`MPG`/`DIRECT`) e microprogramas VU1 via interpreter ou
-   recompilação estática p/ C++/VMX128, com `XGKICK` p/ o GIF.
-5. **IOP/áudio reais:** substituir os RPCs simulados (`sceSifBindRpc`/
-   `CallRpc`/`CheckStatRpc`, clientes `0x75C7E0`, `0x4CAAC0`, `0x75C740`,
-   `0x75C790`, `0x4C6040`) e SPU2/ADPCM (VAG/streams 989snd) mixando em
+2. **Opening video:** complete `sceCdSt*` streaming (ring buffer/seek/EOF)
+   and `sceMpeg*` (PSS demux + decoder, or an honest diagnostic bypass before
+   the MPEG-2/IPU decoder).
+3. **DMA → GIF → GS graphics:** DMA parser (GIF ch2/VIF1 ch1, tags
+   `cnt`/`ref`/`next`/`call`/`ret`/`end`), GIF parser
+   (`PACKED`/`REGLIST`/`IMAGE`, GS registers) and a minimal GS rasterizer on
+   the xsdk (2D sprites/flat triangles/textures; then UV/alpha/scissor/
+   z-buffer/CLUT; `xsdk_present` on console, `xsdk_gpu_swap` in Xenia).
+4. **VIF1 + VU1 geometry:** VIF1 parser (`UNPACK`/`STCYCL`/`STMOD`/`MSCAL`/
+   `MSCNT`/`MPG`/`DIRECT`) and VU1 microprograms via interpreter or
+   static recompilation to C++/VMX128, with `XGKICK` to the GIF.
+5. **Real IOP/audio:** replace the simulated RPCs (`sceSifBindRpc`/
+   `CallRpc`/`CheckStatRpc`, clients `0x75C7E0`, `0x4CAAC0`, `0x75C740`,
+   `0x75C790`, `0x4C6040`) and SPU2/ADPCM (VAG/989snd streams) mixing into
    `xsdk/audio.h`.
-6. **Controle/memory card/otimização:** `scePadRead`/`XamInputGetState`,
-   vibração e desconexão; `sceMc*` em arquivo local; desempenho de
-   byteswap/checkpoints, validação contra o PCSX2 e README a cada etapa.
+6. **Controller/memory card/optimization:** `scePadRead`/`XamInputGetState`,
+   vibration and disconnect; `sceMc*` in a local file; byteswap/checkpoint
+   performance, validation against PCSX2 and README at each stage.
 
-Recomendação prática: começar pela **Etapa 1.2 + 3.6**, logando/interpretando
-as escritas `DMAC` (`0x10009000`/`0x1000A000`) e `GIF`/`VIF1`
-(`0x10003020`/`0x10003C00`) já presentes no log do Xenia.
+Practical recommendation: start with **Stage 1.2 + 3.6**, logging/interpreting
+the `DMAC` (`0x10009000`/`0x1000A000`) and `GIF`/`VIF1`
+(`0x10003020`/`0x10003C00`) writes already present in the Xenia log.
 
-### 3. Programa em geral
-- [ ] Automatizar o ciclo recompilar → build-xex → testar no Xenia num comando só,
-      com relatório do que executou e onde parou.
-- [ ] Interface gráfica (hoje é terminal/menu visual).
-- [ ] Suporte a outros jogos PS1 além do Pong (perfis, testes) e, um dia, PS3
-      (só ideia por enquanto; nada implementado).
-- [ ] **Licença do Recomp360: pendente de decisão do autor** (não escolhida ainda). Referências estudadas (cuphead360 sem licença
-      na raiz; PCSXR-360/PSX360 família PCSX, GPLv2) estão registradas em
-      `0. PROGRAMA/src/external/dependencies.toml`; nenhum código delas foi incorporado.
+### 3. Program in general
+- [ ] Automate the recompile → build-xex → test in Xenia cycle in a single command,
+      with a report of what executed and where it stopped.
+- [ ] Graphical interface (today it is a terminal/visual menu).
+- [ ] Support for other PS1 games besides Pong (profiles, tests) and, someday, PS3
+      (only an idea for now; nothing implemented).
+- [x] **Recomp360 license: MIT** (see the License section above). Studied references
+      (cuphead360 with no license at the root; PCSXR-360/PSX360 PCSX family, GPLv2) are
+      registered in `0. PROGRAM/src/external/dependencies.toml`; no code from them was
+      incorporated.
 
-## Erros e problemas conhecidos (29/12/2026)
+## Known errors and problems (29/12/2026)
 
-- **Pong para em polling de hardware (`0x800ded88`)**: o boot recompilado executa, faz
-  9 chamadas de BIOS (todas tratadas: `InitHeap`, `HookEntryInt`, `ChangeClearPad`,
-  `_96_remove`, GPU, `write`, syscall Enter/ExitCriticalSection etc.) e depois fica
-  esperando um registrador de hardware responder. Sem GPU/CD emulados, não avança.
-  O runner tem orçamento de execução para parar limpo em vez de travar.
-- **Sem imagem do jogo no Xenia**: ainda não há GPU do PS1, então o título fica vivo
-  (heartbeat no log, saída com **Back+Start**), mas sem desenho do jogo. No Xenia o
-  `xsdk_present_open` falha com `0xc00000b5` por falta de display controller (esperado,
-  confirmado nos docs do xsdk); em console real há caminho de tela verde pulsante.
-- **"Title terminated" (corrigido)**: a primeira versão do XEX retornava do `main` após
-  o diagnóstico e o Xenia mostrava "Game requested exit to dashboard". Corrigido
-  mantendo o título vivo em loop de frames/heartbeat.
-- **43 instruções `rldic` puladas pelo Xenia** em algumas funções recompiladas/libc
-  (apontado pelo `xenia_scan`): resultados por esses caminhos no Xenia não são
-  confiáveis; no console real elas executam.
-- **Saltos indiretos**: destinos como `0x800e1d00` e `0x800e1fa8` precisaram entrar
-  manualmente em `2. REVERSE_ENGINEERING/pong_the_next_level/extra_entries.json`; novos podem surgir
-  conforme o boot avançar.
-- **PS2Recomp rejeita o Pong** (`Failed to parse ELF file`): esperado, é PS1
-  (`PS-X EXE`), não ELF de PS2. Use a engine PS1 própria.
-- **Runtime PC do PS2 ainda sem primeira execução**: o `ps2EntryRunner` da Demo já
-  foi gerado (build completo em 6 min 10 s após a correção do
-  `register_functions.cpp` em `-O0`), mas o jogo ainda não foi executado; nada do
-  Downhill Domination foi validado rodando ainda.
-- **Downhill no XEX: assert/memória corrompida e laço de syscall**: numa execução
-  o jogo disparou assert repetido e saltou para `0x65737361` (texto na memória);
-  a instrumentação inicial não capturou o chamador. No log de 29/12/2026 18:02 o
-  assert não aparece e o boot para por orçamento em laço da syscall `0x64`
-  (`pc=0x001FF1C0`, último alvo `0x002582A0`), após ler o disco (TOC 77.544).
-  Tela preta nos dois casos: sem GS/VU1 não há imagem, e as respostas RPC do
-  `sceSifBindRpc`/989snd são simuladas (sem IOP/áudio de verdade).
-- **Nada validado em console real** (RGH/JTAG): todos os testes de XEX foram no
+- **Pong stops in hardware polling (`0x800ded88`)**: the recompiled boot executes, makes
+  9 BIOS calls (all handled: `InitHeap`, `HookEntryInt`, `ChangeClearPad`,
+  `_96_remove`, GPU, `write`, Enter/ExitCriticalSection syscall etc.) and then waits
+  for a hardware register to reply. Without emulated GPU/CD, it does not advance.
+  The runner has an execution budget to stop cleanly instead of freezing.
+- **No game image in Xenia**: there is no PS1 GPU yet, so the title stays alive
+  (heartbeat in the log, exit with **Back+Start**), but with no game drawing. In Xenia
+  `xsdk_present_open` fails with `0xc00000b5` for lack of a display controller (expected,
+  confirmed in the xsdk docs); on a real console there is a pulsing green screen path.
+- **"Title terminated" (fixed)**: the first version of the XEX returned from `main` after
+  the diagnostic and Xenia showed "Game requested exit to dashboard". Fixed by
+  keeping the title alive in a frame/heartbeat loop.
+- **43 `rldic` instructions skipped by Xenia** in some recompiled/libc functions
+  (pointed out by `xenia_scan`): results through those paths in Xenia are not
+  reliable; on a real console they execute.
+- **Indirect jumps**: destinations such as `0x800e1d00` and `0x800e1fa8` had to enter
+  manually in `2. REVERSE_ENGINEERING/pong_the_next_level/extra_entries.json`; new ones may appear
+  as the boot advances.
+- **PS2Recomp rejects Pong** (`Failed to parse ELF file`): expected, it is PS1
+  (`PS-X EXE`), not a PS2 ELF. Use the project's own PS1 engine.
+- **PS2 PC runtime records differ**: one status record says the Demo `ps2EntryRunner`
+  was generated (full build in 6 min 10 s after the `register_functions.cpp` `-O0` fix)
+  but the game had not been run yet; another record (checklist above) says the first
+  PC run already happened (20 s test, waiting for the opening MPEG video). Either way,
+  nothing of Downhill Domination has been validated as playable.
+- **Downhill in the XEX: assert/corrupted memory and syscall loop**: in one run
+  the game fired a repeated assert and jumped to `0x65737361` (text in memory);
+  the initial instrumentation did not capture the caller. In the 29/12/2026 18:02 log the
+  assert does not appear and the boot stops on budget in a syscall `0x64` loop
+  (`pc=0x001FF1C0`, last target `0x002582A0`), after reading the disc (TOC 77.544).
+  Black/diagnostic screen in both cases: without full GS/VU1 there is no game image, and the
+  `sceSifBindRpc`/989snd RPC replies are simulated (no real IOP/full audio).
+  Later progress (diagnostic screen, opening audio, semaphores, EE threads) is in
+  "Current status in detail" above.
+- **Nothing validated on a real console** (RGH/JTAG): all XEX tests were in
   Xenia Canary.
 
-## Como gerar e abrir o XEX do Pong
+## How to generate and open the Pong XEX
 
 ```
 Recomp360.cmd recompile pong_the_next_level
 Recomp360.cmd build-xex pong_the_next_level
-Recomp360.cmd xenia "<caminho do .xex impresso pelo build-xex>"
+Recomp360.cmd xenia "<path of the .xex printed by build-xex>"
 ```
 
-O arquivo gerado fica na pasta do jogo em `2. REVERSE_ENGINEERING/` (e o destino final é `4. XEX_GAMES/`; confira o caminho completo que o programa imprime ao gerar)
-(7.557.120 bytes na geração de 29/12/2026). Ele embute o executável do jogo, então
-**não** vai para o GitHub — o repositório guarda só o código da ferramenta.
+The generated file stays in the game folder in `2. REVERSE_ENGINEERING/` (and the final destination is `4. XEX_GAMES/`; check the full path the program prints when generating)
+(7.557.120 bytes in the 29/12/2026 generation). It embeds the game executable, so it
+does **not** go to GitHub — the repository keeps only the tool's code.
 
-## Bibliotecas e referências do GitHub (base)
+## GitHub libraries and references (base)
 
-Projetos que o Recomp360 usa ou estuda como base. **Nenhum código de terceiros foi
-incorporado até aqui** sem registro em `0. PROGRAMA/src/external/dependencies.toml`; antes de copiar
-qualquer trecho, conferir a licença de cada um.
+Projects that Recomp360 uses or studies as a base. **No third-party code has been
+incorporated so far** without registration in `0. PROGRAM/src/external/dependencies.toml`; before copying
+any snippet, check each one's license.
 
-### Usados de verdade no build
-- **xsdk** (xenosworks/xsdk) — toolchain PowerPC que compila o C++ e gera o `.xex`.
-- **vulkan4xenon** (xenosworks/vulkan4xenon) — caminho gráfico Vulkan na GPU do 360,
-  a estudar para apresentar imagem no Xenia/console.
-- **PS2Recomp** — recompilação MIPS R5900 → C++ e runtime PC do pipeline PS2.
+### Actually used in the build
+- **xsdk** (xenosworks/xsdk) — PowerPC toolchain that compiles the C++ and generates the `.xex`.
+- **vulkan4xenon** (xenosworks/vulkan4xenon) — Vulkan graphics path on the 360 GPU,
+  to study for presenting an image in Xenia/console.
+- **PS2Recomp** — MIPS R5900 → C++ recompilation and PC runtime of the PS2 pipeline.
 
-### Referência de arquitetura e comportamento (estudar, não copiar sem licença)
-- **cuphead360** (dougieprishpreed/cuphead360) — jogo compilado ahead-of-time para o
-  360 com o mesmo xsdk + vulkan4xenon; padrão de CMake, log em arquivo e leitura
-  `game:/`. Sem licença na raiz do repo.
-- **pcsxr-360** (Wolf3s/pcsxr-360) — fonte do port do PCSXR-Reloaded para o 360:
-  `libpcsxcore` (psxhw, psxcounters/VBlank, GPU, CD, SIO, SPU, HLE de BIOS) e GPU
-  software em `plugins/xbox_soft`. Cabeçalhos **GPLv2**.
-- **PSX360 1.4** (pasta local `0. PROGRAMA/referencias/`) — emulador PS1 para 360 baseado no
-  PCSXR-360, só binário e shaders; referência de comportamento, sem código-fonte.
-- **ps2-web-recomp** — outra recompilação de PS2, com overlays, renderizador do GS e
-  tradução de VU1; estudar para o Downhill Domination.
-- **N64Recomp** — referência de arquitetura de recompilação MIPS → C.
-- **Salvia 360 / RetroArch 360** e emuladores XEX com fonte (FCE360-Enhanced,
-  Snes360-Enhanced, Genesis Plus 360, PPSSPP 360) — referência de apresentação,
-  controle e áudio no Xbox 360.
+### Architecture and behavior reference (study, do not copy without a license)
+- **cuphead360** (dougieprishpreed/cuphead360) — game compiled ahead-of-time for the
+  360 with the same xsdk + vulkan4xenon; CMake pattern, file logging and `game:/`
+  reading. No license at the repo root.
+- **pcsxr-360** (Wolf3s/pcsxr-360) — source of the PCSXR-Reloaded port for the 360:
+  `libpcsxcore` (psxhw, psxcounters/VBlank, GPU, CD, SIO, SPU, BIOS HLE) and software
+  GPU in `plugins/xbox_soft`. **GPLv2** headers.
+- **PSX360 1.4** (local folder `0. PROGRAM/references/`) — PS1 emulator for the 360 based on
+  PCSXR-360, binary and shaders only; behavior reference, no source code.
+- **ps2-web-recomp** — another PS2 recompilation, with overlays, a GS renderer and
+  VU1 translation; study for Downhill Domination.
+- **N64Recomp** — MIPS → C recompilation architecture reference.
+- **Salvia 360 / RetroArch 360** and XEX emulators with source (FCE360-Enhanced,
+  Snes360-Enhanced, Genesis Plus 360, PPSSPP 360) — presentation, controller and
+  audio reference on the Xbox 360.
 
-### Engenharia reversa e depuração
-- **Ghidra** + **ghidra-emotionengine-reloaded** (suporte PS2 no Ghidra).
-- **spimdisasm** e **rabbitizer** — desmontadores MIPS para scripts.
-- **splat** — divide o executável em código e dados.
-- **m2c** — descompila MIPS para C, para entender funções específicas.
-- **PCSX-Redux** — depurador de PS1 para comparar registradores/comportamento.
-- **PCSX2** — referência e depuração do lado PS2.
+### Reverse engineering and debugging
+- **Ghidra** + **ghidra-emotionengine-reloaded** (PS2 support in Ghidra).
+- **spimdisasm** and **rabbitizer** — MIPS disassemblers for scripts.
+- **splat** — splits the executable into code and data.
+- **m2c** — decompiles MIPS to C, to understand specific functions.
+- **PCSX-Redux** — PS1 debugger to compare registers/behavior.
+- **PCSX2** — reference and debugging on the PS2 side.
 
-Fluxo do projeto: engenharia reversa → PS2Recomp ou a engine PS1 própria gera C++ →
-xsdk compila para PowerPC/XEX. Não há biblioteca que transforme PS1/PS2 em XEX pronto:
-o runtime do Xbox 360 é escrito aqui.
+Project flow: reverse engineering → PS2Recomp or the project's own PS1 engine generates
+C++ → xsdk compiles to PowerPC/XEX. There is no library that turns PS1/PS2 into a ready
+XEX: the Xbox 360 runtime is written here.
 
-## Princípios
+## Principles
 
-1. **Nada de falsificar XEX**: todo `.xex` tem que ser compilado de verdade com xsdk e rodar no Xenia.
-2. **Honestidade nos relatórios**: o relatório só mostra percentual vindo de log; o resto é
-   "não validado / pendente".
-3. **Um jogo por vez**, com runtime e ferramentas reutilizáveis.
-4. **Ferramentas de terceiros** são registradas com licença e forma de uso; nada de copiar
-   código GPL para dentro do nosso sem respeitar a licença.
+1. **No faking XEX files:** every `.xex` must really be compiled with the xsdk and run in Xenia.
+2. **Honesty in reports:** a report only shows percentages that come from a log; the rest is
+   "not validated / pending".
+3. **One game at a time,** with a reusable runtime and tools.
+4. **Third-party tools** are registered with license and form of use; never copy
+   GPL code into ours without respecting the license.

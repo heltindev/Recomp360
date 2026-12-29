@@ -1,4 +1,4 @@
-# Imagens de disco, jogos comerciais e arquivos extraidos
+# Disc images, commercial games and extracted files
 games/
 PS2_GAMES/
 "1. PS2_GAMES/"
@@ -14,7 +14,7 @@ PS2_GAMES/
 *.7z
 *.rar
 
-# Executaveis de jogos e binarios gerados
+# Game executables and generated binaries
 *.elf
 *.irx
 *.xex
@@ -25,7 +25,7 @@ PS2_GAMES/
 *.obj
 *.a
 
-# Saidas de analise, logs e builds por jogo
+# Analysis outputs, logs and per-game builds
 output/
 REVERSE_ENGINEERING/
 XEX_GAMES/
@@ -36,7 +36,7 @@ logs/
 cache/
 *.log
 
-# Python e testes
+# Python and tests
 __pycache__/
 *.py[cod]
 *$py.class
@@ -44,7 +44,7 @@ __pycache__/
 .venv/
 venv/
 
-# Temporarios e SO
+# Temporary files and OS
 *.tmp
 *.bak
 .DS_Store
