@@ -19,7 +19,7 @@ vivo. Isso ainda **não** significa jogo jogável: falta emular GPU/CD/áudio/co
 ## Abrir o programa
 
 - Duplo clique em **`Recomp360.cmd`** (abre o terminal com o menu visual), ou
-- `python recomp360.py` na pasta do projeto (Python 3.11+; testado em 3.15).
+- `Recomp360.cmd --status` no terminal (o código Python vive dentro do próprio `.cmd`; precisa do Python 3.11+ instalado).
 
 Sem dependências obrigatórias — o menu usa só a biblioteca padrão. Opcionais: `capstone` e
 `pyelftools` (relatório de ELF; `pip install -r requirements.txt`).
@@ -41,25 +41,24 @@ Sem dependências obrigatórias — o menu usa só a biblioteca padrão. Opciona
 Também funciona por linha de comando (`--no-color` opcional):
 
 ```
-python recomp360.py --status
-python recomp360.py tools
-python recomp360.py import "caminho\jogo.iso"
-python recomp360.py analyze <slug>
-python recomp360.py recompile <slug>
-python recomp360.py build-runtime <slug>
-python recomp360.py run <slug> --seconds 20
-python recomp360.py build-xex <slug>
-python recomp360.py report <slug>
-python recomp360.py ghidra <slug>
-python recomp360.py xenia [arquivo.xex]
+Recomp360.cmd --status
+Recomp360.cmd tools
+Recomp360.cmd import "caminho\jogo.iso"
+Recomp360.cmd analyze <slug>
+Recomp360.cmd recompile <slug>
+Recomp360.cmd build-runtime <slug>
+Recomp360.cmd run <slug> --seconds 20
+Recomp360.cmd build-xex <slug>
+Recomp360.cmd report <slug>
+Recomp360.cmd ghidra <slug>
+Recomp360.cmd xenia [arquivo.xex]
 ```
 
 ## Estrutura (simples)
 
 ```
 Recomp360/
-├── Recomp360.cmd          abre o menu visual no Windows
-├── recomp360.py           programa: menu, importação, relatório, ações
+├── Recomp360.cmd          programa inteiro (menu/CLI; código Python embutido no .cmd)
 ├── requirements.txt       dependências Python opcionais
 ├── games/                 um jogo por pasta
 │   ├── downhill_domination/   image/ (ISO) + disc/ (extraído) + README.md
@@ -152,8 +151,8 @@ Xenia Canary (teste)                  ← falta GPU/CD/SPU/controle do PS1 p/ jo
   Pong: The Next Level nunca foi lançado para PS2 (plataformas: PS1, Windows, GBC, Mac).
   A importação/extração funciona, mas não dá para recompilar com o pipeline PS2;
   ele usa a engine PS1 própria (`src/engine/ps1/`). Gerar o XEX:
-  `python recomp360.py recompile pong_the_next_level`, depois
-  `python recomp360.py build-xex pong_the_next_level` →
+  `Recomp360.cmd recompile pong_the_next_level`, depois
+  `Recomp360.cmd build-xex pong_the_next_level` →
   `output/pong_the_next_level/bin/pong_the_next_level.xex`.
 
 ## O que falta para o programa funcionar
@@ -234,9 +233,9 @@ ainda **não executou** nem no PC. Em ordem de prioridade, falta:
 ## Como gerar e abrir o XEX do Pong
 
 ```
-python recomp360.py recompile pong_the_next_level
-python recomp360.py build-xex pong_the_next_level
-python recomp360.py xenia "output\pong_the_next_level\bin\pong_the_next_level.xex"
+Recomp360.cmd recompile pong_the_next_level
+Recomp360.cmd build-xex pong_the_next_level
+Recomp360.cmd xenia "output\pong_the_next_level\bin\pong_the_next_level.xex"
 ```
 
 O arquivo gerado fica em `output/pong_the_next_level/bin/pong_the_next_level.xex`
