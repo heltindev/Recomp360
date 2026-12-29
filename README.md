@@ -1,6 +1,6 @@
 # Recomp360
 
-Recompilador estático modular **PlayStation 2 → C++ → Xbox 360 (XEX)**, com menu visual de terminal.
+Recompilador estático modular **PlayStation 1/2 → C++ → Xbox 360 (XEX)**, com menu visual de terminal.
 
 > Estudo pessoal de engenharia reversa / recompilação. Não redistribuir jogos nem assets.
 > Não usa IA em tempo de execução: tudo roda offline e é determinístico — o próprio
@@ -10,9 +10,11 @@ Recompilador estático modular **PlayStation 2 → C++ → Xbox 360 (XEX)**, com
 Além do pipeline PS2, há uma engine de **PlayStation 1 em desenvolvimento** em
 `src/engine/ps1/` (análise do executável PS-X, decodificador MIPS R3000A, análise de
 caminhos/CFG e emissor de recompilação), com roteador por plataforma em
-`src/engine/router.py`. Na análise do *Pong: The Next Level* (PS1), foram identificadas
-116.760 instruções alcançáveis, todas decodificadas — isso ainda não significa o jogo
-rodando no Xbox 360.
+`src/engine/router.py`. Em 29/12/2026 o *Pong: The Next Level* (PS1) foi recompilado
+(803 funções, 117.104/117.104 instruções), o boot executou no runner de diagnóstico do PC
+e o `.xex` gerado com o xsdk **abriu e executou o boot no Xenia Canary**, mantendo o título
+vivo. Isso ainda **não** significa jogo jogável: falta emular GPU/CD/áudio/controle do PS1
+(ver "O que falta" e "Erros e problemas conhecidos" abaixo).
 
 ## Abrir o programa
 
@@ -27,7 +29,7 @@ Sem dependências obrigatórias — o menu usa só a biblioteca padrão. Opciona
   AMBIENTE  WSL  PS2Recomp  Runtime PC  xsdk  Xenia  Ghidra
   JOGOS EM games/
      1  Downhill Domination (USA)     PS2     recompilado
-     2  Pong: The Next Level (USA)    PS1 !   PS1 — fora do escopo
+     2  Pong: The Next Level (USA)    PS1     recompilado + XEX (boot no Xenia)
   DICA  ...
   [1] Selecionar jogo       [2] Importar jogo (.iso/.cue/.zip)
   [3] Analisar ELF (PS2)    [4] Recompilar (MIPS → C++)
@@ -46,6 +48,7 @@ python recomp360.py analyze <slug>
 python recomp360.py recompile <slug>
 python recomp360.py build-runtime <slug>
 python recomp360.py run <slug> --seconds 20
+python recomp360.py build-xex <slug>
 python recomp360.py report <slug>
 python recomp360.py ghidra <slug>
 python recomp360.py xenia [arquivo.xex]
@@ -105,7 +108,25 @@ Runtime de compatibilidade
 Xbox 360
   │  [xsdk]  powerpc-xsdk-elf → .xex   ← pipeline validado com hello.xex
   ▼
-Xenia Canary (teste)                  ← falta o runtime/ABI Xbox 360 do jogo
+Xenia Canary (teste)
+```
+
+Pipeline PS1 (engine própria, sem PS2Recomp):
+
+```
+BIN/CUE/ISO PS1
+  │  [ps2disc.py]  extrai arquivos, acha SYSTEM.CNF → PS-X EXE
+  ▼
+PS-X EXE (MIPS R3000A)
+  │  [src/engine/ps1/]  análise, CFG, recompilação MIPS → C++ por função
+  ▼
+Runtime PS1 (HLE de BIOS)
+  │  runner PC de diagnóstico (build-runtime/run) e runner Xbox 360 (build-xex)
+  ▼
+Xbox 360
+  │  [xsdk]  powerpc-xsdk-elf → .xex   ← Pong: boot executa no Xenia
+  ▼
+Xenia Canary (teste)                  ← falta GPU/CD/SPU/controle do PS1 p/ jogar
 ```
 
 ## Status atual (29/12/2026)
@@ -134,6 +155,69 @@ Xenia Canary (teste)                  ← falta o runtime/ABI Xbox 360 do jogo
   `python recomp360.py recompile pong_the_next_level`, depois
   `python recomp360.py build-xex pong_the_next_level` →
   `output/pong_the_next_level/bin/pong_the_next_level.xex`.
+
+## O que falta
+
+### Pong (PS1) — para ficar jogável no Xenia/Xbox 360
+- [ ] GPU do PS1: registradores, DMA, VRAM, VBlank — é o que o boot está esperando no
+      loop de polling em `0x800ded88`.
+- [ ] CD-ROM: leitura dos arquivos do jogo a partir do disco extraído.
+- [ ] Timers e interrupções (IRQ) do PS1.
+- [ ] Áudio (SPU) e controle (pad) mapeados para o Xbox 360.
+- [ ] Continuar o ciclo de handlers de BIOS e `extra_entries.json` conforme o boot
+      avançar além do polling; idealmente automatizar a descoberta de entradas indiretas.
+- [ ] Evitar as instruções `rldic` que o Xenia pula (ver erros abaixo), ajustando a
+      geração de código ou as flags do compilador.
+
+### Downhill Domination (PS2)
+- [ ] Terminar o link do runtime PC (`ps2EntryRunner`, LTO) e fazer a primeira execução
+      no PC (WSLg).
+- [ ] Tratar os 243 stubs SCE sem handler identificados na análise.
+- [ ] Portar o runtime PS2 para o Xbox 360 (xsdk): EE/VU/GS/IOP/SPU2, gráfico, som,
+      controle e leitura de disco; gerar o `.xex` do jogo e testar no Xenia.
+
+### Geral
+- [ ] Interface gráfica (hoje é terminal/menu visual).
+- [ ] Suporte a PS3 (só ideia por enquanto; nada implementado).
+
+## Erros e problemas conhecidos (29/12/2026)
+
+- **Pong para em polling de hardware (`0x800ded88`)**: o boot recompilado executa, faz
+  9 chamadas de BIOS (todas tratadas: `InitHeap`, `HookEntryInt`, `ChangeClearPad`,
+  `_96_remove`, GPU, `write`, syscall Enter/ExitCriticalSection etc.) e depois fica
+  esperando um registrador de hardware responder. Sem GPU/CD emulados, não avança.
+  O runner tem orçamento de execução para parar limpo em vez de travar.
+- **Sem imagem do jogo no Xenia**: ainda não há GPU do PS1, então o título fica vivo
+  (heartbeat no log, saída com **Back+Start**), mas sem desenho do jogo. No Xenia o
+  `xsdk_present_open` falha com `0xc00000b5` por falta de display controller (esperado,
+  confirmado nos docs do xsdk); em console real há caminho de tela verde pulsante.
+- **"Title terminated" (corrigido)**: a primeira versão do XEX retornava do `main` após
+  o diagnóstico e o Xenia mostrava "Game requested exit to dashboard". Corrigido
+  mantendo o título vivo em loop de frames/heartbeat.
+- **43 instruções `rldic` puladas pelo Xenia** em algumas funções recompiladas/libc
+  (apontado pelo `xenia_scan`): resultados por esses caminhos no Xenia não são
+  confiáveis; no console real elas executam.
+- **Saltos indiretos**: destinos como `0x800e1d00` e `0x800e1fa8` precisaram entrar
+  manualmente em `output/pong_the_next_level/extra_entries.json`; novos podem surgir
+  conforme o boot avançar.
+- **PS2Recomp rejeita o Pong** (`Failed to parse ELF file`): esperado, é PS1
+  (`PS-X EXE`), não ELF de PS2. Use a engine PS1 própria.
+- **Runtime PC do PS2 ainda sem primeira execução**: link LTO em andamento; nada do
+  Downhill Domination foi validado rodando ainda.
+- **Nada validado em console real** (RGH/JTAG): todos os testes de XEX foram no
+  Xenia Canary.
+
+## Como gerar e abrir o XEX do Pong
+
+```
+python recomp360.py recompile pong_the_next_level
+python recomp360.py build-xex pong_the_next_level
+python recomp360.py xenia "output\pong_the_next_level\bin\pong_the_next_level.xex"
+```
+
+O arquivo gerado fica em `output/pong_the_next_level/bin/pong_the_next_level.xex`
+(7.557.120 bytes na geração de 29/12/2026). Ele embute o executável do jogo, então
+**não** vai para o GitHub — o repositório guarda só o código da ferramenta.
 
 ## Princípios
 
