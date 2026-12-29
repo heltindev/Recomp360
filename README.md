@@ -76,7 +76,6 @@ Recomp360/
 │   ├── runtime/                         (a construir: EE, VU, GS, IOP, SPU2, host x360)
 │   ├── compiler/                        (xsdk já validado; LLVM adiado)
 │   └── external/dependencies.toml       registro de ferramentas, licenças e status
-├── tools/                 utilitários avulsos (recon_assets.py, vag2wav.py, disasm_test.py)
 └── docs/                  PLANO.md, ARQUITETURA.md, DECISAO.md, FERRAMENTAS.md
 ```
 
@@ -140,7 +139,7 @@ Xenia Canary (teste)                  ← falta GPU/CD/SPU/controle do PS1 p/ jo
 | Runtime PC (`ps2EntryRunner`) | ⏳ link LTO em andamento no WSL |
 | Teste do jogo no PC (WSLg) | 🔜 primeira execução |
 | Runtime PS2 no Xbox 360 (xsdk) | 🔜 |
-| Pong PS1 recompilado | ✅ 803 funções, 117.104/117.104 instruções; boot executa no runner PC e dentro do XEX (9 chamadas BIOS tratadas, para em loop de polling de hardware em `0x800ded88`) |
+| Pong PS1 recompilado | ✅ 804 funções, 117.081/117.081 instruções (com a entrada extra `0x800d66b4`); polling identificado: lê GPUSTAT `0x1F801814` e Timer0 `0x1F801110` milhões de vezes recebendo 0. Corrigidos espelhamento da RAM (pilha em `0x807fffxx` se perdia), GPUSTAT com bits de pronto e timers contando; reteste do boot pendente (imagem do Pong ausente de `games/` em 29/12/2026, só a ISO do Downhill Domination presente) |
 | Pong PS1 no Xenia | ✅ `output/pong_the_next_level/bin/pong_the_next_level.xex` (7.557.120 bytes, `build-xex`) carrega e executa o boot no Xenia Canary e mantém o título vivo; ❌ ainda não é jogável (GPU/CD/áudio do PS1 não emulados; no Xenia o `xsdk_present_open` falha por falta de display controller) |
 
 ### Jogos
@@ -162,6 +161,13 @@ o boot no Xenia**, mas o jogo ainda **não é jogável** e o Downhill Domination
 ainda **não executou** nem no PC. Em ordem de prioridade, falta:
 
 ### 1. Pong (PS1) jogável no Xenia/Xbox 360 — bloqueio atual
+- [x] **Identificar o polling em `0x800ded88`** (29/12/2026): instrumentação MMIO
+      mostrou leitura de GPUSTAT (`0x1F801814`, 3,29 milhões de vezes) e do contador
+      do Timer0 (`0x1F801110`, 6,58 milhões), sempre 0; e a pilha em `0x807fffxx`
+      caía fora da RAM (faltava o espelhamento de 2 MB). Correções aplicadas:
+      espelhamento, GPUSTAT pronto (`0x1C000000`), timers contando, I_STAT/I_MASK/
+      DMA/CD/SPU armazenados e registrados. Falta retestar o boot (imagem do Pong
+      ausente de `games/` nesta data) e seguir o ciclo de handlers/extra entries.
 - [ ] **Destravar o polling em `0x800ded88`**: identificar o que o loop lê (GPUSTAT
       `0x1F801814`, IRQ `0x1F801070`, CD `0x1F801800`, timers `0x1F80110x` ou variável
       de VSync em RAM) e responder como o hardware responderia.
@@ -170,6 +176,14 @@ ainda **não executou** nem no PC. Em ordem de prioridade, falta:
 - [ ] **GPU do PS1**: registradores GP0/GP1, DMA, VRAM 1024×512, desenho de
       polígonos/sprites; começar só com os comandos que o Pong usar, logando os
       desconhecidos. Validar salvando a VRAM em PNG no PC.
+- [x] **Teste de tela mínimo** (29/12/2026): `src/compiler/screen_test.cpp` →
+      `output/samples/screen_test.xex` provou que no Xenia Canary
+      `xsdk_splash_show` e `xsdk_present_open` falham com `0xc00000b5`
+      (`gpu_open` OK) — sem display controller, como dizem os docs do xsdk
+      (GETTING_STARTED, seção 9). O caminho xsdk present só pinta em console
+      real; no Xenia seria preciso vulkan4xenon (não instalado no WSL) ou
+      outro caminho. Runner X360 já chama splash antes do present, igual ao
+      hello do xsdk.
 - [ ] **Imagem na tela do Xenia**: hoje o `xsdk_present_open` falha no Xenia Canary
       (`0xc00000b5`, sem display controller). Falta um caminho de apresentação que
       funcione ali (estudar o `hello.xex` do xsdk e o vulkan4xenon do cuphead360);
@@ -241,6 +255,46 @@ Recomp360.cmd xenia "output\pong_the_next_level\bin\pong_the_next_level.xex"
 O arquivo gerado fica em `output/pong_the_next_level/bin/pong_the_next_level.xex`
 (7.557.120 bytes na geração de 29/12/2026). Ele embute o executável do jogo, então
 **não** vai para o GitHub — o repositório guarda só o código da ferramenta.
+
+## Bibliotecas e referências do GitHub (base)
+
+Projetos que o Recomp360 usa ou estuda como base. **Nenhum código de terceiros foi
+incorporado até aqui** sem registro em `src/external/dependencies.toml`; antes de copiar
+qualquer trecho, conferir a licença de cada um.
+
+### Usados de verdade no build
+- **xsdk** (xenosworks/xsdk) — toolchain PowerPC que compila o C++ e gera o `.xex`.
+- **vulkan4xenon** (xenosworks/vulkan4xenon) — caminho gráfico Vulkan na GPU do 360,
+  a estudar para apresentar imagem no Xenia/console.
+- **PS2Recomp** — recompilação MIPS R5900 → C++ e runtime PC do pipeline PS2.
+
+### Referência de arquitetura e comportamento (estudar, não copiar sem licença)
+- **cuphead360** (dougieprishpreed/cuphead360) — jogo compilado ahead-of-time para o
+  360 com o mesmo xsdk + vulkan4xenon; padrão de CMake, log em arquivo e leitura
+  `game:/`. Sem licença na raiz do repo.
+- **pcsxr-360** (Wolf3s/pcsxr-360) — fonte do port do PCSXR-Reloaded para o 360:
+  `libpcsxcore` (psxhw, psxcounters/VBlank, GPU, CD, SIO, SPU, HLE de BIOS) e GPU
+  software em `plugins/xbox_soft`. Cabeçalhos **GPLv2**.
+- **PSX360 1.4** (pasta local `referencias/`) — emulador PS1 para 360 baseado no
+  PCSXR-360, só binário e shaders; referência de comportamento, sem código-fonte.
+- **ps2-web-recomp** — outra recompilação de PS2, com overlays, renderizador do GS e
+  tradução de VU1; estudar para o Downhill Domination.
+- **N64Recomp** — referência de arquitetura de recompilação MIPS → C.
+- **Salvia 360 / RetroArch 360** e emuladores XEX com fonte (FCE360-Enhanced,
+  Snes360-Enhanced, Genesis Plus 360, PPSSPP 360) — referência de apresentação,
+  controle e áudio no Xbox 360.
+
+### Engenharia reversa e depuração
+- **Ghidra** + **ghidra-emotionengine-reloaded** (suporte PS2 no Ghidra).
+- **spimdisasm** e **rabbitizer** — desmontadores MIPS para scripts.
+- **splat** — divide o executável em código e dados.
+- **m2c** — descompila MIPS para C, para entender funções específicas.
+- **PCSX-Redux** — depurador de PS1 para comparar registradores/comportamento.
+- **PCSX2** — referência e depuração do lado PS2.
+
+Fluxo do projeto: engenharia reversa → PS2Recomp ou a engine PS1 própria gera C++ →
+xsdk compila para PowerPC/XEX. Não há biblioteca que transforme PS1/PS2 em XEX pronto:
+o runtime do Xbox 360 é escrito aqui.
 
 ## Princípios
 
