@@ -26,7 +26,7 @@ Recomp360 is a static recompiler **PlayStation 1/2 → C++ → Xbox 360 (XEX)**.
 Project folder on my PC:
 
 ```
-C:\Users\hhhel.DESKTOP-3QIFGGI\Documents\Recomp360
+C:\Users\<you>\Documents\Recomp360
 ├── Recomp360.cmd            whole program: menu/CLI + embedded Python code
 │                            (EMBEDDED_PY with the .py files from src/, x360_build.py,
 │                             x360_xex.py, tests/ and tools/; do not recreate the loose

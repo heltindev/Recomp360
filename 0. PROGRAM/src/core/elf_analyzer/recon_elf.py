@@ -94,4 +94,4 @@ def main(path):
                 break
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else r"C:\Users\hhhel.DESKTOP-3QIFGGI\Documents\Downhill Domination\Downhill Domination (USA)\Downhill Domination (USA)\SCUS_971.77")
+    main(sys.argv[1] if len(sys.argv) > 1 else "SCUS_971.77")
