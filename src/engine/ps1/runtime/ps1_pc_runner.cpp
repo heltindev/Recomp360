@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "ps1_bios.h"
 #include "ps1_recompiled.h"
 
 namespace {
@@ -72,8 +73,8 @@ bool load_psx_exe(const std::string& path, PS1Memory& mem, PsxExeHeader& hdr) {
     return true;
 }
 
-uint32_t g_bios_calls = 0;
-constexpr uint32_t MAX_BIOS_CALLS = 64;
+PS1BiosState g_bios{};
+constexpr uint32_t MAX_BIOS_CALLS = 128;
 
 const char* bios_vec_name(uint32_t norm_addr) {
     if (norm_addr == 0x800000A0u) return "A0h";
@@ -84,19 +85,12 @@ const char* bios_vec_name(uint32_t norm_addr) {
 
 bool runner_dispatch(PS1CpuState& cpu, PS1Memory& mem, uint32_t addr) {
     const uint32_t norm = 0x80000000u | (addr & 0x1FFFFFFFu);
-    if (const char* vec = bios_vec_name(norm)) {
-        const uint32_t fn_id = cpu.r[9]; // $t1
-        ++g_bios_calls;
-        std::cout << "[BIOS " << vec << "] fn=0x" << std::hex << std::setw(2) << std::setfill('0')
-                  << fn_id << " a0=0x" << cpu.r[4] << " a1=0x" << cpu.r[5]
-                  << " a2=0x" << cpu.r[6] << " ra=0x" << cpu.r[31] << std::dec << "\n";
-        if (g_bios_calls >= MAX_BIOS_CALLS) {
+    if (bios_vec_name(norm) != nullptr) {
+        ps1_handle_bios_call(g_bios, cpu, mem, norm);
+        if (g_bios.calls_total >= MAX_BIOS_CALLS) {
             std::cout << "[runner] limite de " << MAX_BIOS_CALLS << " chamadas BIOS atingido (parada limpa)\n";
             cpu.halted = true;
-            return true;
         }
-        // Retorno minimo de stub diagnostico para observar progresso do boot:
-        cpu.r[2] = 0;
         return true;
     }
     if (ps1_dispatch(cpu, mem, norm)) {
@@ -143,7 +137,8 @@ int main(int argc, char* argv[]) {
     ps1_dispatch_call(cpu, mem, entry_kseg0);
 
     std::cout << "\n=== Diagnostico de execucao ===\n";
-    std::cout << "Chamadas BIOS observadas : " << g_bios_calls << "\n";
+    std::cout << "Chamadas BIOS observadas : " << g_bios.calls_total
+              << " (nao tratadas: " << g_bios.calls_unhandled << ")\n";
     std::cout << "Halted                   : " << (cpu.halted ? "sim" : "nao") << "\n";
     if (cpu.last_syscall) {
         std::cout << "Ultimo syscall           : 0x" << std::hex << cpu.last_syscall

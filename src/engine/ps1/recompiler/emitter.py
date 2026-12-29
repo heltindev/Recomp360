@@ -381,6 +381,7 @@ def recompile_psx_full(
     out_dir: Path,
     max_functions: int | None = None,
     chunk_size: int = 100,
+    extra_entries: list[int] | None = None,
 ) -> dict:
     """Recompila todas as funcoes descobertas (ou ate max_functions) em chunks C++20 + tabela de despacho."""
     out_dir = Path(out_dir)
@@ -400,10 +401,15 @@ def recompile_psx_full(
         w = struct.unpack_from("<I", payload, addr - base)[0]
         return decode_word(w, addr)
 
-    # Passo 1: descobrir todas as entradas de funcao (pc0 + jal) e instrucoes alcancaveis
+    # Passo 1: descobrir todas as entradas de funcao (pc0 + jal + extra_entries) e instrucoes alcancaveis
     visited: set[int] = set()
     func_entries: set[int] = {entry} if base <= entry < end else set()
-    q = [entry]
+    q = [entry] if base <= entry < end else []
+    for ex in (extra_entries or []):
+        ex_k = to_kseg0(ex)
+        if base <= ex_k < end and ex_k not in func_entries:
+            func_entries.add(ex_k)
+            q.append(ex_k)
     while q:
         pc = q.pop(0)
         while base <= pc < end and pc not in visited:

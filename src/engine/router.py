@@ -55,8 +55,26 @@ def analyze_ps1(exe_path: Path, out_dir: Path) -> dict:
 
 def recompile_ps1(exe_path: Path, out_dir: Path, max_functions: int | None = None) -> dict:
     """Gera C++ deterministico de todas as funcoes PS1 e compila com g++ no WSL."""
-    recomp_dir = Path(out_dir) / "recomp"
-    report = ps1_emitter.recompile_psx_full(exe_path, recomp_dir, max_functions=max_functions)
+    out_dir = Path(out_dir)
+    recomp_dir = out_dir / "recomp"
+    extra_file = out_dir / "extra_entries.json"
+    extra_entries: list[int] = []
+    if extra_file.exists():
+        import json
+        try:
+            raw = json.loads(extra_file.read_text(encoding="utf-8"))
+            extra_entries = [int(x, 16) if isinstance(x, str) else int(x) for x in raw]
+        except Exception:
+            extra_entries = []
+    else:
+        # Semente inicial descoberta pelo runner diagnostico (jalr em SLUS_808.89)
+        if exe_path.name.upper() == "SLUS_808.89":
+            extra_entries = [0x800e1d00]
+            extra_file.parent.mkdir(parents=True, exist_ok=True)
+            extra_file.write_text('["0x800e1d00"]\n', encoding="utf-8")
+    report = ps1_emitter.recompile_psx_full(
+        exe_path, recomp_dir, max_functions=max_functions, extra_entries=extra_entries
+    )
     if not report.get("valid"):
         return report
     recomp_wsl = ps2recomp.to_wsl(recomp_dir)
