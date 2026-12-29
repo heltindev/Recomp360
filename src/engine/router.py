@@ -26,8 +26,8 @@ def classify_game(game: dict) -> dict:
             "platform": "ps1",
             "engine": "ps1",
             "label": "PlayStation 1 (MIPS R3000A / PS-X EXE)",
-            "supported_stages": ["import", "disc_scan", "analyze", "recompile", "build-runtime", "run"],
-            "unsupported_stages": ["xex"],
+            "supported_stages": ["import", "disc_scan", "analyze", "recompile", "build-runtime", "run", "build-xex"],
+            "unsupported_stages": [],
         }
     if kind == "ps2-elf" or platform == "ps2":
         return {
@@ -129,3 +129,69 @@ cat {ps2recomp.shq(ps2recomp.to_wsl(log_path))}
 exit $rc
 """
     return ps2recomp._bash(script)
+
+
+PS1_X360_RUNNER_CPP = Path(__file__).resolve().parent / "ps1" / "runtime" / "ps1_x360_runner.cpp"
+XSDK_CMAKE_TOOLCHAIN = "/root/xsdk/cmake/xsdk.cmake"
+
+
+def build_xex_ps1(exe_path: Path, out_dir: Path, slug: str) -> tuple[bool, str, Path | None]:
+    """Compila o codigo PS1 recompilado + runner Xbox 360 com o xsdk (WSL) e gera o .xex.
+
+    O PS-X EXE vai embutido no XEX via header gerado em output/<slug>/xex_build/
+    (fora do repositorio). O .xex final fica em output/<slug>/bin/<slug>.xex.
+    """
+    out_dir = Path(out_dir)
+    recomp_dir = out_dir / "recomp"
+    if not (recomp_dir / "ps1_dispatch.cpp").exists():
+        return False, "ERRO: fontes recompilados ausentes - rode 'recompile' primeiro.", None
+    if not Path(exe_path).exists():
+        return False, f"ERRO: executavel PS1 nao encontrado: {exe_path}", None
+
+    build_dir = out_dir / "xex_build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    bin_dir = out_dir / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    xex_path = bin_dir / f"{slug}.xex"
+
+    # Header com o PS-X EXE embutido (derivado do jogo: fica so em output/).
+    data = Path(exe_path).read_bytes()
+    lines = [
+        "#pragma once",
+        "// Gerado pelo Recomp360 (build-xex): PS-X EXE embutido. Nao commitar.",
+        "#include <cstddef>",
+        "#include <cstdint>",
+        f"static const uint8_t PS1_EMBEDDED_EXE[{len(data)}] = {{",
+    ]
+    for i in range(0, len(data), 16):
+        lines.append("    " + ",".join(str(b) for b in data[i:i + 16]) + ",")
+    lines.append("};")
+    lines.append(f"static const size_t PS1_EMBEDDED_EXE_SIZE = {len(data)};")
+    (build_dir / "ps1_embedded_exe.h").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    recomp_wsl = ps2recomp.to_wsl(recomp_dir)
+    build_wsl = ps2recomp.to_wsl(build_dir)
+    runner_wsl = ps2recomp.to_wsl(PS1_X360_RUNNER_CPP)
+    runtime_dir_wsl = ps2recomp.to_wsl(PS1_X360_RUNNER_CPP.parent)
+    cmakelists = f"""cmake_minimum_required(VERSION 3.25)
+project({slug} CXX)
+file(GLOB RECOMP_SOURCES "{recomp_wsl}/ps1_funcs_*.cpp" "{recomp_wsl}/ps1_dispatch.cpp")
+add_executable({slug} "{runner_wsl}" ${{RECOMP_SOURCES}})
+set_target_properties({slug} PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS ON)
+target_compile_options({slug} PRIVATE -O2 -fsigned-char -fno-strict-aliasing -fno-branch-count-reg -fno-exceptions -fno-rtti)
+target_include_directories({slug} PRIVATE "{recomp_wsl}" "{build_wsl}" "{runtime_dir_wsl}")
+xsdk_add_xex({slug} TITLE_ID 0x52433630 NAME "Recomp360 {slug}")
+"""
+    (build_dir / "CMakeLists.txt").write_text(cmakelists, encoding="utf-8")
+
+    script = f"""set -e
+cmake -S {ps2recomp.shq(build_wsl)} -B {ps2recomp.shq(build_wsl + '/build')} -G Ninja \\
+  -DCMAKE_TOOLCHAIN_FILE={XSDK_CMAKE_TOOLCHAIN} 2>&1 | tail -5
+cmake --build {ps2recomp.shq(build_wsl + '/build')} -j 6 2>&1 | tail -20
+ls -lh {ps2recomp.shq(build_wsl + '/build/' + slug + '.xex')}
+cp {ps2recomp.shq(build_wsl + '/build/' + slug + '.xex')} {ps2recomp.shq(ps2recomp.to_wsl(xex_path))}
+ls -lh {ps2recomp.shq(ps2recomp.to_wsl(xex_path))}
+"""
+    rc, out = ps2recomp._bash(script, timeout=900)
+    ok = (rc == 0) and xex_path.exists()
+    return ok, out.strip(), xex_path if ok else None

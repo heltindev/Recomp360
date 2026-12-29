@@ -156,3 +156,12 @@ role = "Conversao de video .pss -> .mp4 e audio"
 status = "instalado"
 location = "ffmpeg\\ffmpeg-master-latest-win64-gpl\\bin\\ffmpeg.exe"
 usage = "tools/vag2wav.py (VAG->WAV) e extracao de video .pss"
+
+[[tool]]
+name = "cuphead360 (referencia estudada)"
+repo = "https://github.com/dougieprishpreed/cuphead360"
+license = "sem LICENSE na raiz (nao copiar codigo)"
+role = "Referencia de padroes de build xsdk/CMake e flags (-fsigned-char, -fno-strict-aliasing, -fno-branch-count-reg)"
+status = "referencia"
+location = "externo"
+usage = "somente estudo de arquitetura/flags; nenhum codigo incorporado"

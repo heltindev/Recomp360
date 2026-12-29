@@ -123,6 +123,7 @@ int main(int argc, char* argv[]) {
     cpu.r[29] = hdr.s_addr ? hdr.s_addr : 0x801FFFF0u;
     cpu.r[30] = cpu.r[29];
     cpu.dispatch = runner_dispatch;
+    cpu.budget_limit = 20000000ull; // parada limpa em loop de polling (ex.: espera de VBlank/GPU)
 
     std::cout << "=== Recomp360 PS1 PC Diagnostic Runner ===\n";
     std::cout << "EXE      : " << argv[1] << "\n";
@@ -140,6 +141,10 @@ int main(int argc, char* argv[]) {
     std::cout << "Chamadas BIOS observadas : " << g_bios.calls_total
               << " (nao tratadas: " << g_bios.calls_unhandled << ")\n";
     std::cout << "Halted                   : " << (cpu.halted ? "sim" : "nao") << "\n";
+    if (cpu.budget_exceeded) {
+        std::cout << "Orcamento de execucao    : excedido em pc=0x" << std::hex << cpu.pc << std::dec
+                  << " (provavel loop de polling de hardware nao emulado)\n";
+    }
     if (cpu.last_syscall) {
         std::cout << "Ultimo syscall           : 0x" << std::hex << cpu.last_syscall
                   << " em pc=0x" << cpu.pc << std::dec << "\n";

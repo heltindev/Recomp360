@@ -120,7 +120,8 @@ Xenia Canary (teste)                  ← falta o runtime/ABI Xbox 360 do jogo
 | Runtime PC (`ps2EntryRunner`) | ⏳ link LTO em andamento no WSL |
 | Teste do jogo no PC (WSLg) | 🔜 primeira execução |
 | Runtime PS2 no Xbox 360 (xsdk) | 🔜 |
-| Jogo no Xenia | 🔜 |
+| Pong PS1 recompilado | ✅ 803 funções, 117.104/117.104 instruções; boot executa no runner PC e dentro do XEX (9 chamadas BIOS tratadas, para em loop de polling de hardware em `0x800ded88`) |
+| Pong PS1 no Xenia | ✅ `output/pong_the_next_level/bin/pong_the_next_level.xex` (7.557.120 bytes, `build-xex`) carrega e executa o boot no Xenia Canary e mantém o título vivo; ❌ ainda não é jogável (GPU/CD/áudio do PS1 não emulados; no Xenia o `xsdk_present_open` falha por falta de display controller) |
 
 ### Jogos
 
@@ -128,7 +129,11 @@ Xenia Canary (teste)                  ← falta o runtime/ABI Xbox 360 do jogo
 - **Pong: The Next Level (USA)** — ⚠️ **é a versão de PlayStation 1** (`SLUS_808.89`, `PS-X EXE`,
   R3000A; `BOOT=cdrom:\slus_808.89;1`). O PS2Recomp rejeita (`Failed to parse ELF file`).
   Pong: The Next Level nunca foi lançado para PS2 (plataformas: PS1, Windows, GBC, Mac).
-  A importação/extração funciona, mas não dá para recompilar com o pipeline PS2.
+  A importação/extração funciona, mas não dá para recompilar com o pipeline PS2;
+  ele usa a engine PS1 própria (`src/engine/ps1/`). Gerar o XEX:
+  `python recomp360.py recompile pong_the_next_level`, depois
+  `python recomp360.py build-xex pong_the_next_level` →
+  `output/pong_the_next_level/bin/pong_the_next_level.xex`.
 
 ## Princípios
 

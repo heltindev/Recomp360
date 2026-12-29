@@ -11,6 +11,7 @@ Uso:
     python recomp360.py analyze <slug>
     python recomp360.py recompile <slug>
     python recomp360.py build-runtime <slug>
+    python recomp360.py build-xex <slug>   (PS1: gera output/<slug>/bin/<slug>.xex via xsdk)
     python recomp360.py run <slug> [--seconds N]
     python recomp360.py report <slug>
     python recomp360.py ghidra <slug>
@@ -1191,7 +1192,7 @@ def main(argv=None) -> int:
         return 0
 
     games = discover_games()
-    if cmd in ("analyze", "recompile", "build-runtime", "run", "report", "ghidra"):
+    if cmd in ("analyze", "recompile", "build-runtime", "build-xex", "run", "report", "ghidra"):
         if len(args) < 2:
             print(f"uso: python recomp360.py {cmd} <slug>")
             return 2
@@ -1204,6 +1205,19 @@ def main(argv=None) -> int:
             action_recompile(game)
         elif cmd == "build-runtime":
             action_build_runtime(game)
+        elif cmd == "build-xex":
+            if engine_router.classify_game(game)["engine"] != "ps1":
+                print("build-xex: por enquanto so PS1 (PS2 ainda sem runtime Xbox 360).")
+                return 2
+            print("  [Pipeline PS1] Compilando XEX com xsdk (PowerPC/Xenon)...")
+            ok, output, xex = engine_router.build_xex_ps1(game["elf"], game["out"], game["slug"])
+            print_block(output, "    ", max_lines=30)
+            if ok:
+                print(paint(f"\n  ✔ XEX pronto: {xex} ({xex.stat().st_size} bytes)", Col.GREEN))
+                print(f"    Teste no Xenia: python recomp360.py xenia \"{xex}\"")
+            else:
+                print(paint("  ✘ Falhou ao gerar o XEX.", Col.RED))
+                return 1
         elif cmd == "run":
             if engine_router.classify_game(game)["engine"] == "ps1":
                 rc, output = engine_router.run_ps1_runner(game["elf"], game["out"], seconds=seconds or 10)

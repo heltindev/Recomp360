@@ -2,10 +2,28 @@
 // ps1_bios.h - Handlers HLE minimos da BIOS do PS1 (vetores A0h, B0h, C0h).
 // Implementa servicos basicos de memoria/eventos/stdio e registra chamadas nao tratadas.
 
+#include <cstdarg>
 #include <cstdint>
-#include <iomanip>
-#include <iostream>
+#include <cstdio>
 #include <string>
+
+#ifdef __XSDK__
+#include "xsdk/log.h"
+#endif
+
+// Log portavel: stdout no PC, xsdk_log_write no Xbox 360/Xenia.
+inline void ps1_log(const char* fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+#ifdef __XSDK__
+    xsdk_log_write("%s", buf);
+#else
+    std::printf("%s\n", buf);
+#endif
+}
 
 #include "ps1_recomp_runtime.h"
 
@@ -70,19 +88,31 @@ inline bool ps1_handle_bios_call(PS1BiosState& bios, PS1CpuState& cpu, PS1Memory
             case 0x39: { // InitHeap(addr, size)
                 bios.heap_base = a0;
                 bios.heap_size = a1;
-                std::cout << "[BIOS A0h:39 InitHeap] base=0x" << std::hex << a0
-                          << " size=0x" << a1 << std::dec << "\n";
+                ps1_log("[BIOS A0h:39 InitHeap] base=0x%x size=0x%x", a0, a1);
                 cpu.r[2] = 0;
                 return true;
             }
+            case 0x46: // GPU_dw
+            case 0x48: // SendGPU
+            case 0x49: // GPU_cw
+            case 0x4A: // GPU_cwp
+            case 0x4B: // send_gpu_linked_list
+            case 0x4C: // gpu_abort_dma
+            case 0x4E: // gpu_sync
+                ps1_log("[BIOS A0h:%02x GPU] a0=0x%x a1=0x%x (sem GPU emulada ainda)", fn, a0, a1);
+                cpu.r[2] = 0;
+                return true;
+            case 0x4D: // GetGPUStatus: bit28 = pronto p/ receber comando
+                cpu.r[2] = 0x10000000u;
+                return true;
             case 0x44: // FlushCache
                 cpu.r[2] = 0;
                 return true;
+            case 0x72: // _96_remove (remove driver CD-ROM _96)
             case 0x70: // _bu_init
             case 0x96: // AddCDROMDevice
             case 0x9F: // SetMem
-                std::cout << "[BIOS A0h:" << std::hex << std::setw(2) << std::setfill('0') << fn
-                          << "] a0=0x" << a0 << " a1=0x" << a1 << std::dec << "\n";
+                ps1_log("[BIOS A0h:%02x] a0=0x%x a1=0x%x", fn, a0, a1);
                 cpu.r[2] = 1;
                 return true;
             default:
@@ -98,16 +128,43 @@ inline bool ps1_handle_bios_call(PS1BiosState& bios, PS1CpuState& cpu, PS1Memory
                 return true;
             case 0x08: // OpenEvent(class, spec, mode, func)
                 cpu.r[2] = bios.next_event++;
-                std::cout << "[BIOS B0h:08 OpenEvent] class=0x" << std::hex << a0
-                          << " spec=0x" << a1 << " mode=0x" << a2
-                          << " cb=0x" << a3 << " -> handle=0x" << cpu.r[2] << std::dec << "\n";
+                ps1_log("[BIOS B0h:08 OpenEvent] class=0x%x spec=0x%x mode=0x%x cb=0x%x -> handle=0x%x", a0, a1, a2, a3, cpu.r[2]);
                 return true;
             case 0x09: // CloseEvent
                 cpu.r[2] = 1;
                 return true;
+            case 0x0A: // WaitEvent
+            case 0x0B: // TestEvent
+                cpu.r[2] = 1;
+                return true;
+            case 0x12: // InitPad
+            case 0x13: // StartPad
+            case 0x14: // StopPad
+                cpu.r[2] = 1;
+                return true;
+            case 0x19: // HookEntryInt(addr, size): registra handler de interrupcao
+                ps1_log("[BIOS B0h:19 HookEntryInt] a0=0x%x a1=0x%x", a0, a1);
+                cpu.r[2] = 1;
+                return true;
+            case 0x35: // write(fd, buf, len): stdout/stderr do jogo
+                ps1_log("[PS1 write fd=%u] %s", a0, ps1_read_cstr(mem, a1, a2 < 256 ? a2 : 256).c_str());
+                cpu.r[2] = a2;
+                return true;
+            case 0x4A: // _card_info: sem memory card
+                cpu.r[2] = 0;
+                return true;
+            case 0x56: // GetC0Table
+                cpu.r[2] = 0x800000C0u;
+                return true;
+            case 0x57: // GetB0Table
+                cpu.r[2] = 0x800000B0u;
+                return true;
+            case 0x5B: // ChangeClearPad(clear): limpa/nao limpa buffer do pad no vblank
+                cpu.r[2] = 0;
+                return true;
             case 0x3D: // puts
             case 0x3F: // printf (mensagem base sem formatacao completa)
-                std::cout << "[PS1 stdout] " << ps1_read_cstr(mem, a0) << "\n";
+                ps1_log("[PS1 stdout] %s", ps1_read_cstr(mem, a0).c_str());
                 cpu.r[2] = 0;
                 return true;
             default:
@@ -117,8 +174,7 @@ inline bool ps1_handle_bios_call(PS1BiosState& bios, PS1CpuState& cpu, PS1Memory
         switch (fn) {
             case 0x08: // SysInitMemory
             case 0x0A: // ChangeClearRCnt
-                std::cout << "[BIOS C0h:" << std::hex << std::setw(2) << std::setfill('0') << fn
-                          << "] a0=0x" << a0 << " a1=0x" << a1 << std::dec << "\n";
+                ps1_log("[BIOS C0h:%02x] a0=0x%x a1=0x%x", fn, a0, a1);
                 cpu.r[2] = 1;
                 return true;
             default:
@@ -127,10 +183,7 @@ inline bool ps1_handle_bios_call(PS1BiosState& bios, PS1CpuState& cpu, PS1Memory
     }
 
     ++bios.calls_unhandled;
-    std::cout << "[BIOS 0x" << std::hex << (vec_addr & 0xFFu) << "h] fn=0x"
-              << std::setw(2) << std::setfill('0') << fn
-              << " (nao tratada) a0=0x" << a0 << " a1=0x" << a1
-              << " ra=0x" << cpu.r[31] << std::dec << "\n";
+    ps1_log("[BIOS 0x%xh] fn=0x%02x (nao tratada) a0=0x%x a1=0x%x ra=0x%x", vec_addr & 0xFFu, fn, a0, a1, cpu.r[31]);
     cpu.r[2] = 0;
     return true;
 }

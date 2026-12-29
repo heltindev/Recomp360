@@ -186,7 +186,7 @@ def _emit_non_control_insn(insn: R3000AInsn, lines: list[str], unimpl: Counter[s
     elif m in ("ncds", "nccs"):
         body.append(f"cpu.gte.exec_ncds(0x{insn.raw:08x}u, {'true' if m == 'nccs' else 'false'});")
     elif m == "syscall":
-        body.append(f"cpu.last_syscall = 0x{imm:x}u; cpu.pc = 0x{insn.addr:08x}u; cpu.halted = true;")
+        body.append(f"ps1_syscall(cpu, mem, 0x{insn.addr:08x}u);")
     elif m == "break":
         body.append(f"cpu.last_break = 0x{imm:x}u; cpu.pc = 0x{insn.addr:08x}u; cpu.halted = true;")
 
@@ -277,6 +277,10 @@ def emit_function_cpp(
         insn = insns[addr]
         if addr in labels:
             lines.append(f"label_{addr:08x}:")
+            lines.append(
+                f"    if (cpu.budget_limit && ++cpu.budget > cpu.budget_limit) "
+                f"{{ cpu.halted = true; cpu.budget_exceeded = true; cpu.pc = 0x{addr:08x}u; return; }}"
+            )
         if insn.mnemonic in _SUPPORTED_RECOMP_MNEMONICS:
             supported_count += 1
 

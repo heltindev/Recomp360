@@ -26,6 +26,9 @@ struct PS1CpuState {
     uint32_t delay_val = 0;
 
     bool halted = false;
+    uint64_t budget = 0;        // blocos executados (labels visitados)
+    uint64_t budget_limit = 0;  // 0 = sem limite; runner define p/ nao travar em polling
+    bool budget_exceeded = false;
     uint32_t last_syscall = 0;
     uint32_t last_break = 0;
     uint32_t unimplemented_pc = 0;
@@ -127,6 +130,31 @@ inline void ps1_dispatch_call(PS1CpuState& cpu, PS1Memory& mem, uint32_t target)
     }
     cpu.halted = true;
     cpu.unresolved_jump = target;
+}
+
+// SYS functions (instrucao syscall, numero em $a0): psx-spx Kernel/BIOS.
+// 1=EnterCriticalSection, 2=ExitCriticalSection, 3=ChangeThreadSubFunction.
+inline void ps1_syscall(PS1CpuState& cpu, PS1Memory& /*mem*/, uint32_t pc) {
+    cpu.last_syscall = cpu.r[4];
+    cpu.pc = pc;
+    switch (cpu.r[4]) {
+        case 1: { // EnterCriticalSection: desliga IRQ (SR.IEc), retorna estado anterior
+            const uint32_t sr = cpu.cop0[12];
+            cpu.r[2] = (sr & 1u) ? 1u : 0u;
+            cpu.cop0[12] = sr & ~1u;
+            break;
+        }
+        case 2: // ExitCriticalSection: religa IRQ
+            cpu.cop0[12] |= 1u;
+            cpu.r[2] = 1;
+            break;
+        case 3: // ChangeThreadSubFunction(addr em $a1): apenas registra
+            cpu.r[2] = 1;
+            break;
+        default:
+            cpu.halted = true;
+            break;
+    }
 }
 
 inline void ps1_rfe(PS1CpuState& cpu) {
