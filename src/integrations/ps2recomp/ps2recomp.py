@@ -225,7 +225,11 @@ cmake --build build_runtime -j {int(jobs)} > "$W/runtime_build.log" 2>&1 &
 pid=$!
 while kill -0 $pid 2>/dev/null; do
   line=$(grep -E '^\\[[0-9]+/[0-9]+\\]' "$W/runtime_build.log" 2>/dev/null | tail -n 1 | tr -d '\\r')
-  [ -n "$line" ] && echo "@@PROG $line"
+  if [ -n "$line" ]; then
+    echo "@@PROG $line"
+  else
+    echo "@@PROG [0/1] preparando compilacao..."
+  fi
   sleep 0.4
 done
 wait $pid

@@ -85,12 +85,15 @@ def recompile_ps1(exe_path: Path, out_dir: Path, max_functions: int | None = Non
     total_cpp = max(1, len(cpp_files))
     script = f"""set -e
 cd {ps2recomp.shq(recomp_wsl)}
-rm -f *.o libps1_recomp.a
 i=0
 for f in ps1_funcs_*.cpp ps1_dispatch.cpp; do
   i=$((i+1))
-  echo "@@PROG $i/{total_cpp} $f -> $f.o"
-  g++ -std=c++20 -O2 -Wall -c "$f" -o "$f.o"
+  if [ -f "$f.o" ] && [ "$f.o" -nt "$f" ]; then
+    echo "@@PROG $i/{total_cpp} $f (ja compilado)"
+  else
+    echo "@@PROG $i/{total_cpp} $f -> $f.o"
+    g++ -std=c++20 -O2 -Wall -c "$f" -o "$f.o"
+  fi
 done
 echo "@@PROG {total_cpp}/{total_cpp} empacotando libps1_recomp.a"
 ar rcs libps1_recomp.a *.o

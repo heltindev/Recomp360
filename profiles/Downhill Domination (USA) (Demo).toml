@@ -1,0 +1,13 @@
+# Perfil do jogo (gerado pelo Recomp360; pode editar)
+
+name = "Downhill Domination"
+slug = "Downhill Domination (USA) (Demo)"
+platform = "ps2"
+kind = "ps2-elf"
+game_id = "SCUS-97329"
+region = "USA (NTSC-U)"
+vmode = "NTSC"
+executable = "SCUS_973.29"
+image = "image/Downhill Domination (USA) (Demo).iso"
+irx_count = 13
+note = ""

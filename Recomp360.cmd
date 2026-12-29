@@ -7,7 +7,7 @@ if "%~1"=="" (
     exit /b
   )
 )
-title RECOMP360 [ADMIN / DEV]
+title RECOMP360
 cd /d "%~dp0"
 set "PY=%LOCALAPPDATA%\Python\bin\python.exe"
 if not exist "%PY%" set "PY=python"
@@ -64,12 +64,13 @@ from engine import router as engine_router      # noqa: E402
 from integrations.ps2recomp import ps2recomp    # noqa: E402
 from integrations.ghidra import ghidra_export   # noqa: E402
 
-GAMES_DIR = ROOT / "games"
+GAMES_DIR = ROOT / "PS2_GAMES"
 PROFILES_DIR = ROOT / "profiles"
-OUTPUT_DIR = ROOT / "output"
+OUTPUT_DIR = ROOT / "REVERSE_ENGINEERING"
+XEX_DIR = ROOT / "XEX_GAMES"
 DOCS_DIR = ROOT / "docs"
 DEPS_FILE = SRC / "external" / "dependencies.toml"
-XSDK_SAMPLE = OUTPUT_DIR / "samples" / "hello.xex"
+XSDK_SAMPLE = XEX_DIR / "hello.xex"
 XENIA_DIR = Path(os.environ.get("TEMP", ".")) / "nuvio-decoder-smoke"
 XENIA_EXE = Path(os.environ.get("XENIA_CANARY", XENIA_DIR / "xenia_canary.exe"))
 PCSX2_EXE = Path(os.environ.get("PCSX2_EXE", r"C:\Users\hhhel.DESKTOP-3QIFGGI\tools\pcsx2\pcsx2-qt.exe"))
@@ -348,14 +349,12 @@ def discover_games() -> list[dict]:
             if meta.get("valid") and meta.get("system_id") == "PLAYSTATION":
                 platform = "ps2"
         out = OUTPUT_DIR / slug
-        if not prof and not elf and source_file is None:
+        if not elf and source_file is None:
             continue
         if elf:
             stage = compute_stage(kind, platform, out)
-        elif source_file is not None:
-            stage = "imagem pronta (falta extrair)"
         else:
-            stage = "sem imagem em games/"
+            stage = "imagem pronta (falta extrair)"
         raw_name = prof.get("name") or (
             re.sub(r"[\(\[].*?[\)\]]", " ", source_file.stem).strip(" -_")
             if source_file else gdir.name.replace("_", " ").title()
@@ -399,22 +398,30 @@ def dir_stats(path: Path) -> dict:
 # --------------------------------------------------------------------------- #
 # Banner / painel
 # --------------------------------------------------------------------------- #
-def _is_admin() -> bool:
-    try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except Exception:
-        return False
-
-
 def render_dashboard(games: list[dict], active: int, probe: dict) -> str:
-    badge = paint("  [ADMIN / DEV]", Col.GREEN) if _is_admin() else paint("  [DEV]", Col.GRAY)
-    out = ["", "  " + paint("RECOMP360", Col.BOLD + Col.CYAN) + paint(f"  v{VERSION}", Col.GRAY) + badge, ""]
+    w = min(68, max(54, terminal_width() - 4))
+    title_txt = (
+        paint("RECOMP360", Col.BOLD + Col.WHITE) + "   "
+        + paint("PS1 / PS2", Col.BOLD + Col.BLUE) + " "
+        + paint("──▶", Col.BOLD + Col.CYAN) + " "
+        + paint("XBOX 360 (.XEX)", Col.BOLD + Col.GREEN)
+    )
+    pad_top = " " * max(0, w - vlen(title_txt) - 2)
+    out = [
+        "",
+        "  " + paint("╔" + "═" * w + "╗", Col.CYAN),
+        "  " + paint("║", Col.CYAN) + "  " + title_txt + pad_top + paint("║", Col.CYAN),
+        "  " + paint("╚" + "═" * w + "╝", Col.CYAN),
+        "",
+    ]
     if not games:
-        out.append("  Nenhum jogo em games/. Coloque um .iso/.cue/.zip lá e abra de novo.")
+        out.append("  " + paint("Nenhum jogo em PS2_GAMES/. Coloque um .iso/.cue/.zip lá.", Col.YELLOW))
     for i, g in enumerate(games):
         plat = {"ps1": "PS1", "ps2": "PS2"}.get(g["platform"], "?")
+        plat_col = Col.MAGENTA if plat == "PS1" else Col.BLUE
         num = paint(f"[{i + 1}]", Col.BOLD + Col.GREEN)
-        out.append(f"  {num} {g['name']}  " + paint(f"({plat} · {g['stage'].replace(' (PS1)', '')})", Col.GRAY))
+        tag = paint(plat, Col.BOLD + plat_col) + paint(f" · {g['stage'].replace(' (PS1)', '')}", Col.GRAY)
+        out.append(f"  {num} {pad(g['name'], 24)} {tag}")
     missing = [label for label, ok in (
         ("WSL", probe.get("wsl", False)),
         ("PS2Recomp", probe.get("analyzer", False)),
@@ -1078,7 +1085,8 @@ def run_ps2(game: dict) -> bool:
     return True
 
 
-_PROG_STATE = {"phase": None, "drawn": False, "logs": [], "start": 0.0}
+_PROG_STATE = {"phase": None, "last_det": None, "start": 0.0, "spin": 0}
+SPINNER = ("|", "/", "-", "\\")
 
 
 def _fmt_eta(seconds: int) -> str:
@@ -1093,14 +1101,19 @@ def _fmt_eta(seconds: int) -> str:
 
 
 def show_progress(phase: str, pct: int, detail: str = ""):
-    """Exibe a barra de progresso, previsão de tempo (ETA) e log rápido abaixo."""
+    """Mostra progresso com spinner, % e ETA, rolando para baixo a cada arquivo editado."""
     pct = max(0, min(100, int(pct)))
     now = time.monotonic()
     if _PROG_STATE["phase"] != phase:
+        if _PROG_STATE["last_det"] is not None:
+            sys.stdout.write("\n")
         _PROG_STATE["phase"] = phase
-        _PROG_STATE["drawn"] = False
-        _PROG_STATE["logs"] = []
+        _PROG_STATE["last_det"] = None
         _PROG_STATE["start"] = now
+        _PROG_STATE["spin"] = 0
+
+    _PROG_STATE["spin"] = (_PROG_STATE["spin"] + 1) % len(SPINNER)
+    spin_ch = paint("✔", Col.GREEN) if pct >= 100 else paint(SPINNER[_PROG_STATE["spin"]], Col.CYAN + Col.BOLD)
 
     elapsed = now - _PROG_STATE["start"]
     if pct >= 100:
@@ -1111,34 +1124,30 @@ def show_progress(phase: str, pct: int, detail: str = ""):
     else:
         eta_txt = "~..."
 
-    clean_det = detail.replace("\n", " ").strip()
-    logs = _PROG_STATE["logs"]
-    if clean_det and (not logs or logs[-1] != clean_det):
-        logs.append(clean_det)
-        if len(logs) > 4:
-            del logs[:-4]
-
-    width = 24
+    clean_det = " ".join(detail.replace("\r", " ").replace("\n", " ").split())
+    width = 16
     filled = (width * pct) // 100
     bar = paint("█" * filled, Col.GREEN) + paint("░" * (width - filled), Col.GRAY)
-    max_w = max(78, terminal_width() - 2)
-    prefix = f"  {phase:<20} [{bar}] {pct:3d}% {eta_txt:<7} "
-    avail = max(16, max_w - vlen(prefix))
-    head = pad(prefix + trunc(clean_det, avail), max_w)
+    max_w = max(72, terminal_width() - 4)
+    prefix = f"  {spin_ch} {phase:<19} [{bar}] {pct:3d}% {eta_txt:<7} "
+    avail = max(12, max_w - vlen(prefix))
+    clr = "\033[K" if COLOR else ""
+    line = prefix + trunc(clean_det, avail) + clr
 
-    lines = [head]
-    for i in range(4):
-        entry = logs[i] if i < len(logs) else ""
-        line_txt = f"    · {entry}" if entry else ""
-        lines.append(pad(paint(trunc(line_txt, max_w), Col.GRAY), max_w))
+    # Se mudou o arquivo/detalhe, confirma a linha anterior (\n) e rola para baixo
+    if _PROG_STATE["last_det"] is not None and clean_det != _PROG_STATE["last_det"]:
+        sys.stdout.write("\n")
+    elif _PROG_STATE["last_det"] is not None:
+        sys.stdout.write("\r")
 
-    if _PROG_STATE["drawn"] and COLOR:
-        sys.stdout.write(f"\033[{len(lines)}A\r")
-    sys.stdout.write("\n".join(lines) + "\n")
-    sys.stdout.flush()
-    _PROG_STATE["drawn"] = pct < 100
+    sys.stdout.write(line)
     if pct >= 100:
+        sys.stdout.write("\n")
         _PROG_STATE["phase"] = None
+        _PROG_STATE["last_det"] = None
+    else:
+        _PROG_STATE["last_det"] = clean_det
+    sys.stdout.flush()
 
 
 def _ensure_extracted(game: dict) -> dict:
@@ -1159,12 +1168,13 @@ def _ensure_extracted(game: dict) -> dict:
             shutil.move(str(src), str(dst))
         src = dst
 
-    import threading
+    import contextlib, io, threading
     err: list[BaseException] = []
 
     def _worker():
         try:
-            import_game(src, slug)
+            with contextlib.redirect_stdout(io.StringIO()):
+                import_game(src, slug)
         except BaseException as exc:
             err.append(exc)
 
@@ -1191,6 +1201,16 @@ def _ensure_extracted(game: dict) -> dict:
 
 
 def action_play(game: dict):
+    try:
+        _action_play_inner(game)
+    except KeyboardInterrupt:
+        _PROG_STATE["last_det"] = None
+        _PROG_STATE["phase"] = None
+        print("\n" + paint("  ⚠ Processo cancelado. Na próxima execução ele continua de onde parou.", Col.YELLOW))
+        pause()
+
+
+def _action_play_inner(game: dict):
     if not game["elf"] and not game.get("source_file"):
         prof = game.get("profile") or {}
         img = prof.get("image") or "image/<imagem do jogo>.iso"
@@ -1259,11 +1279,14 @@ def action_play(game: dict):
             show_progress("Recompilando -> XEX", 100, "falhou ao gerar XEX")
             print_block(output, "    ", max_lines=14)
             pause(); return
-        show_progress("Recompilando -> XEX", 95, f"abrindo {Path(built).name} no Xenia...")
-        print(paint(f"  ✔ XEX gerado: {built}", Col.GREEN))
+        XEX_DIR.mkdir(parents=True, exist_ok=True)
+        final_xex = XEX_DIR / Path(built).name
+        shutil.copy2(built, final_xex)
+        show_progress("Recompilando -> XEX", 95, f"abrindo {final_xex.name} no Xenia...")
+        print(paint(f"  ✔ XEX gerado: {final_xex}", Col.GREEN))
         try:
-            log_path = open_in_xenia(Path(built))
-            show_progress("Recompilando -> XEX", 100, f"Xenia aberto com {Path(built).name}")
+            log_path = open_in_xenia(final_xex)
+            show_progress("Recompilando -> XEX", 100, f"Xenia aberto com {final_xex.name}")
             print(f"    Log: {log_path}")
         except (OSError, RuntimeError) as exc:
             show_progress("Recompilando -> XEX", 100, "XEX gerado (erro ao abrir Xenia)")

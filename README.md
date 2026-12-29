@@ -19,7 +19,8 @@ vivo. Isso ainda **não** significa jogo jogável: falta emular GPU/CD/áudio/co
 ## Abrir o programa
 
 - Duplo clique em **`Recomp360.cmd`**: sem argumentos, ele pede elevação (UAC) e
-  reinicia como Administrador, com título/badge **[ADMIN / DEV]**.
+  reinicia como Administrador (modo desenvolvedor); o cabeçalho da tela é limpo,
+sem versão nem badge.
 - Com argumentos no terminal (`Recomp360.cmd --status`, `test` etc.), roda direto,
   sem pedir UAC. O código Python vive dentro do próprio `.cmd` (precisa do
   Python 3.11+ instalado); testes e utilitários também estão embutidos nele.
@@ -29,25 +30,27 @@ Sem dependências obrigatórias — o menu usa só a biblioteca padrão. Opciona
 
 A tela inicial é de **um botão só**: escolher o número do jogo já executa todo o
 processo. Também dá para colar o caminho de um `.iso`/`.cue`/`.zip` no prompt para
-importar e rodar na hora. Imagens soltas em `games/`, em `games/<pasta>/` ou em
-`games/<pasta>/image/` são reconhecidas automaticamente e associadas ao perfil pelo
-nome; a extração move a imagem para `games/<slug>/image/` sem duplicar o arquivo.
+importar e rodar na hora. Imagens soltas em `PS2_GAMES/`, em `PS2_GAMES/<pasta>/` ou em
+`PS2_GAMES/<pasta>/image/` são reconhecidas automaticamente e associadas ao perfil pelo
+nome; a extração move a imagem para `PS2_GAMES/<slug>/image/` sem duplicar o arquivo.
+Entradas sem imagem ficam ocultas no menu.
 
 ```
-  RECOMP360  v0.3.0  [DEV]
+  ╔════════════════════════════════════════════════════════════════════╗
+  ║  RECOMP360   PS1 / PS2 ──▶ XBOX 360 (.XEX)                         ║
+  ╚════════════════════════════════════════════════════════════════════╝
 
-  [1] Downhill Domination  (PS2 · analisado)
-  [2] Downhill Domination (USA)  (PS2 · sem imagem em games/)
-  [3] Pink Pong  (PS2 · recompilado)
-  [4] Pong: The Next Level (USA)  (PS1 · sem imagem em games/)
+  [1] Downhill Domination      PS2 · recompilado
+  [2] Pink Pong                PS2 · recompilado
 
   [0] Sair
-  ▸ Escolha o jogo:
 ```
 
 Ao escolher, duas barras de progresso mostram o trabalho ao vivo, arquivo por
-arquivo, com **previsão de tempo (ETA)**, tempo total ao concluir e um log rolante
-dos últimos arquivos/etapas embaixo de cada barra:
+arquivo, com **spinner**, percentual, **previsão de tempo (ETA)**, tempo total ao
+concluir e um log rolante dos arquivos sendo extraídos/reescritos/compilados embaixo
+de cada barra. **Ctrl+C** cancela e volta ao menu; na próxima execução as etapas e
+os `.o` já compilados são reaproveitados (retomada).
 
 1. **Engenharia reversa** — extração do disco (contagem e nome do arquivo),
    identificação do executável e análise (streaming do log do analisador no PS2).
@@ -58,7 +61,7 @@ dos últimos arquivos/etapas embaixo de cada barra:
 
 No PS2 ainda **não** sai `.xex`: falta o runtime de PS2 portado para o Xbox 360
 (xsdk/PowerPC), então o botão compila e testa o runtime no PC, sem gerar XEX falso.
-Se faltar a imagem do jogo, o programa avisa o caminho esperado em `games/`.
+Se faltar a imagem do jogo, o programa avisa o caminho esperado em `PS2_GAMES/`.
 
 Também funciona por linha de comando (`--no-color` opcional):
 
@@ -85,12 +88,11 @@ Recomp360.cmd tool <nome> [args]
 Recomp360/
 ├── Recomp360.cmd          programa inteiro (menu/CLI; código Python embutido no .cmd)
 ├── requirements.txt       dependências Python opcionais
-├── games/                 um jogo por pasta
-│   ├── downhill_domination/   image/ (ISO) + disc/ (extraído) + README.md
-│   └── pong_the_next_level/   image/ (bin/cue/zip/iso) + disc/ (extraído) + README.md
+├── PS2_GAMES/             jogos (um por pasta): image/ (ISO/BIN/CUE) + disc/ (extraído)
+├── REVERSE_ENGINEERING/   resultados por jogo: logs, config.toml, disc_info, backup/
+├── XEX_GAMES/             destino dos .xex gerados (vazia em 29/12/2026)
 ├── profiles/              perfil TOML de cada jogo (nome, plataforma, executável)
-├── output/                resultados por jogo: logs, config, elf_report, functions.csv, runtime bin
-│   └── samples/hello.xex  XEX de exemplo do xsdk (validado no Xenia)
+├── referencias/           material de estudo local (ex.: PSX360 1.4, só binário)
 ├── src/
 │   ├── core/
 │   │   ├── iso_manager/ps2disc.py       ISO / BIN+CUE → extração + detecção de ELF/PS-X EXE
@@ -107,7 +109,7 @@ Recomp360/
 Pastas por jogo:
 
 ```
-games/<slug>/
+PS2_GAMES/<slug>/
 ├── image/     imagem original (.iso, .cue+.bin, .zip) — o que você baixou
 ├── disc/      arquivos extraídos (ELF + assets) — é o que o runtime enxerga
 └── README.md  notas do jogo
@@ -156,16 +158,16 @@ Xenia Canary (teste)                  ← falta GPU/CD/SPU/controle do PS1 p/ jo
 
 | Etapa | Status |
 |---|---|
-| Menu de um botão + progresso ao vivo com ETA + modo admin/dev | ✅ tudo dentro do `Recomp360.cmd` (testes/utilitários embutidos, `test` 10/10) |
-| Toolchain xsdk → XEX → Xenia | ✅ `output/samples/hello.xex` carrega e roda no Xenia Canary |
+| Menu de um botão + progresso ao vivo (spinner/ETA/log, retomada com Ctrl+C) + modo admin/dev | ✅ tudo dentro do `Recomp360.cmd` (testes/utilitários embutidos, `test` 10/10); pastas em inglês `PS2_GAMES/`, `REVERSE_ENGINEERING/`, `XEX_GAMES/` |
+| Toolchain xsdk → XEX → Xenia | ✅ `hello.xex` de exemplo do xsdk carregou e rodou no Xenia Canary (validado em 29/12/2026) |
 | Extração de discos | ✅ ISO e BIN/CUE (2352) → ISO → arquivos (Pong: 148 arq.; DD já extraído) |
 | Análise ELF (PS2Recomp) no Downhill Domination | ✅ 127 stubs SCE, 243 sem handler, 1 jump table |
 | Recompilação Downhill Domination | ✅ 5.248/5.373 funções (97,7%) → 90 MB de C++, 0 falhas |
 | Runtime PC (`ps2EntryRunner`) | ⏳ link LTO em andamento no WSL |
 | Teste do jogo no PC (WSLg) | 🔜 primeira execução |
 | Runtime PS2 no Xbox 360 (xsdk) | 🔜 |
-| Pong PS1 recompilado | ✅ 804 funções, 117.081/117.081 instruções (com a entrada extra `0x800d66b4`); polling identificado: lê GPUSTAT `0x1F801814` e Timer0 `0x1F801110` milhões de vezes recebendo 0. Corrigidos espelhamento da RAM (pilha em `0x807fffxx` se perdia), GPUSTAT com bits de pronto e timers contando; reteste do boot pendente (imagem do Pong ausente de `games/` em 29/12/2026, imagem do Pong ausente de `games/`) |
-| Pong PS1 no Xenia | ✅ `output/pong_the_next_level/bin/pong_the_next_level.xex` (7.557.120 bytes, `build-xex`) carrega e executa o boot no Xenia Canary e mantém o título vivo; ❌ ainda não é jogável (GPU/CD/áudio do PS1 não emulados; no Xenia o `xsdk_present_open` falha por falta de display controller) |
+| Pong PS1 recompilado | ✅ 804 funções, 117.081/117.081 instruções (com a entrada extra `0x800d66b4`); polling identificado: lê GPUSTAT `0x1F801814` e Timer0 `0x1F801110` milhões de vezes recebendo 0. Corrigidos espelhamento da RAM (pilha em `0x807fffxx` se perdia), GPUSTAT com bits de pronto e timers contando; reteste do boot pendente (imagem do Pong ausente de `PS2_GAMES/` em 29/12/2026) |
+| Pong PS1 no Xenia | ✅ o `.xex` gerado com `build-xex` (7.557.120 bytes) carregou e executou o boot no Xenia Canary mantendo o título vivo; ⚠️ esse arquivo não está mais no PC (`XEX_GAMES/` vazia em 29/12/2026) e precisa ser gerado de novo quando a imagem do Pong voltar; ❌ ainda não é jogável (GPU/CD/áudio do PS1 não emulados; no Xenia o `xsdk_present_open` falha por falta de display controller) |
 
 ### Jogos
 
@@ -182,12 +184,14 @@ Xenia Canary (teste)                  ← falta GPU/CD/SPU/controle do PS1 p/ jo
   ele usa a engine PS1 própria (`src/engine/ps1/`). Gerar o XEX:
   `Recomp360.cmd recompile pong_the_next_level`, depois
   `Recomp360.cmd build-xex pong_the_next_level` →
-  `output/pong_the_next_level/bin/pong_the_next_level.xex`.
+  o `.xex` na pasta do jogo em `REVERSE_ENGINEERING/` (caminho impresso pelo programa).
+  Em 29/12/2026 a imagem do Pong está ausente de `PS2_GAMES/`, então ele não aparece no menu.
 
 ## O que falta para o programa funcionar
 
-Resumo honesto: hoje o Recomp360 **recompila** o Pong (PS1) e o `.xex` **abre e executa
-o boot no Xenia**, mas o jogo ainda **não é jogável** e o Downhill Domination (PS2)
+Resumo honesto: o Recomp360 já **recompilou** o Pong (PS1) e o `.xex` **abriu e executou
+o boot no Xenia**, mas o jogo ainda **não é jogável**, a imagem dele precisa voltar
+para `PS2_GAMES/` e o Downhill Domination (PS2)
 ainda **não executou** nem no PC. Em ordem de prioridade, falta:
 
 ### 1. Pong (PS1) jogável no Xenia/Xbox 360 — bloqueio atual
@@ -197,7 +201,7 @@ ainda **não executou** nem no PC. Em ordem de prioridade, falta:
       caía fora da RAM (faltava o espelhamento de 2 MB). Correções aplicadas:
       espelhamento, GPUSTAT pronto (`0x1C000000`), timers contando, I_STAT/I_MASK/
       DMA/CD/SPU armazenados e registrados. Falta retestar o boot (imagem do Pong
-      ausente de `games/` nesta data) e seguir o ciclo de handlers/extra entries.
+      ausente de `PS2_GAMES/` nesta data) e seguir o ciclo de handlers/extra entries.
 - [ ] **Destravar o polling em `0x800ded88`**: identificar o que o loop lê (GPUSTAT
       `0x1F801814`, IRQ `0x1F801070`, CD `0x1F801800`, timers `0x1F80110x` ou variável
       de VSync em RAM) e responder como o hardware responderia.
@@ -207,7 +211,7 @@ ainda **não executou** nem no PC. Em ordem de prioridade, falta:
       polígonos/sprites; começar só com os comandos que o Pong usar, logando os
       desconhecidos. Validar salvando a VRAM em PNG no PC.
 - [x] **Teste de tela mínimo** (29/12/2026): `src/compiler/screen_test.cpp` →
-      `output/samples/screen_test.xex` provou que no Xenia Canary
+      o `screen_test.xex` de teste provou que no Xenia Canary
       `xsdk_splash_show` e `xsdk_present_open` falham com `0xc00000b5`
       (`gpu_open` OK) — sem display controller, como dizem os docs do xsdk
       (GETTING_STARTED, seção 9). O caminho xsdk present só pinta em console
@@ -265,7 +269,7 @@ ainda **não executou** nem no PC. Em ordem de prioridade, falta:
   (apontado pelo `xenia_scan`): resultados por esses caminhos no Xenia não são
   confiáveis; no console real elas executam.
 - **Saltos indiretos**: destinos como `0x800e1d00` e `0x800e1fa8` precisaram entrar
-  manualmente em `output/pong_the_next_level/extra_entries.json`; novos podem surgir
+  manualmente em `REVERSE_ENGINEERING/pong_the_next_level/extra_entries.json`; novos podem surgir
   conforme o boot avançar.
 - **PS2Recomp rejeita o Pong** (`Failed to parse ELF file`): esperado, é PS1
   (`PS-X EXE`), não ELF de PS2. Use a engine PS1 própria.
@@ -279,10 +283,11 @@ ainda **não executou** nem no PC. Em ordem de prioridade, falta:
 ```
 Recomp360.cmd recompile pong_the_next_level
 Recomp360.cmd build-xex pong_the_next_level
-Recomp360.cmd xenia "output\pong_the_next_level\bin\pong_the_next_level.xex"
+Recomp360.cmd xenia "<caminho do .xex impresso pelo build-xex>"
 ```
 
-O arquivo gerado fica em `output/pong_the_next_level/bin/pong_the_next_level.xex`
+O arquivo gerado fica na pasta do jogo em `REVERSE_ENGINEERING/` (e o destino final
+planejado é `XEX_GAMES/`; confira o caminho completo que o programa imprime ao gerar)
 (7.557.120 bytes na geração de 29/12/2026). Ele embute o executável do jogo, então
 **não** vai para o GitHub — o repositório guarda só o código da ferramenta.
 

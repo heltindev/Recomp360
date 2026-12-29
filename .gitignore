@@ -1,5 +1,6 @@
 # Imagens de disco, jogos comerciais e arquivos extraidos
 games/
+PS2_GAMES/
 *.iso
 *.bin
 *.cue
@@ -25,6 +26,8 @@ games/
 
 # Saidas de analise, logs e builds por jogo
 output/
+REVERSE_ENGINEERING/
+XEX_GAMES/
 logs/
 cache/
 *.log
